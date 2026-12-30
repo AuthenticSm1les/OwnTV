@@ -1,5 +1,8 @@
 package tv.own.owntv.features.sports
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -20,6 +23,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -34,6 +38,9 @@ import tv.own.owntv.core.sports.MinQuality
 import tv.own.owntv.core.sports.SportsCatalog
 import tv.own.owntv.core.sports.SportsConfig
 import tv.own.owntv.core.sports.SportsRefreshPolicy
+import tv.own.owntv.core.sports.online.OnlineEventProviders
+import tv.own.owntv.core.sports.online.OnlineProviderConfig
+import tv.own.owntv.features.settings.SettingHelp
 import tv.own.owntv.features.settings.SettingValue
 import tv.own.owntv.features.settings.StageFieldRow
 import tv.own.owntv.features.settings.StageFullPage
@@ -42,11 +49,12 @@ import tv.own.owntv.features.settings.StageSettingsHeading
 import tv.own.owntv.features.settings.StageSettingsNote
 import tv.own.owntv.features.settings.settingHelp
 import tv.own.owntv.ui.components.OwnTVIcon
+import tv.own.owntv.ui.components.TextInputDialog
 import tv.own.owntv.ui.components.longPressMenuGuard
 import tv.own.owntv.ui.theme.mpx
 
 /** The pages of Settings → Sports: the main page and the ones its rows open. */
-private enum class SportsSettingsPage { MAIN, LEAGUES, TEAMS, ALERTS, LANGUAGES, COUNTRIES, PLAYLISTS, REMEMBERED, ABOUT }
+private enum class SportsSettingsPage { MAIN, LEAGUES, TEAMS, ALERTS, LANGUAGES, COUNTRIES, PLAYLISTS, REMEMBERED, ABOUT, ONLINE }
 
 /** Commentary languages offered (ISO 639-1, upper case): the ones provider prefixes and names carry. */
 private val LANGUAGES = listOf("DE", "EN", "FR", "ES", "IT", "TR", "AR", "PT", "NL", "PL", "RU", "EL", "RO", "SV", "NO", "DA", "FI", "HU", "CS", "UR", "HI", "BN")
@@ -95,6 +103,7 @@ fun SportsSettingsScreen(
             onBack = main, modifier = modifier, rowsFocus = rowsFocus,
             list = { pos -> LeaguePicker(vm, c, rowsFocus, pos) },
         )
+        SportsSettingsPage.ONLINE -> OnlineSettingsPage(vm, c, onBack = main, modifier = modifier)
         else -> StageFullPage(
             parents = listOf(settings, title),
             title = stringResource(page.titleRes),
@@ -113,7 +122,7 @@ fun SportsSettingsScreen(
                 SportsSettingsPage.PLAYLISTS -> PlaylistRows(vm, c)
                 SportsSettingsPage.REMEMBERED -> RememberedRows(vm, c)
                 SportsSettingsPage.ABOUT -> StageSettingsNote(stringResource(R.string.sports_about_summary), stringResource(R.string.sports_live_refresh_description))
-                SportsSettingsPage.MAIN, SportsSettingsPage.LEAGUES -> Unit
+                SportsSettingsPage.MAIN, SportsSettingsPage.LEAGUES, SportsSettingsPage.ONLINE -> Unit
             }
         }
     }
@@ -129,6 +138,7 @@ private val SportsSettingsPage.titleRes: Int get() = when (this) {
     SportsSettingsPage.PLAYLISTS -> R.string.settings_sort_playlist
     SportsSettingsPage.REMEMBERED -> R.string.sports_remembered_channels
     SportsSettingsPage.ABOUT -> R.string.sports_about
+    SportsSettingsPage.ONLINE -> R.string.sports_online_event_sources
 }
 
 /** One row with its panel text, as every Settings page builds them. */
@@ -141,8 +151,8 @@ private fun Row(icon: OwnTVIcon, title: String, desc: String?, value: SettingVal
     )
 }
 
-/** Rows on the main page (the "N settings" beside its title): 5 + 6 + 3 + 2 + 5. */
-private const val MAIN_ROWS = 21
+/** Rows on the main page (the "N settings" beside its title): 5 + 6 + 3 + 2 + 6. */
+private const val MAIN_ROWS = 22
 
 /** The main page: What to show · Watching · While watching · Channels · Data. */
 @Composable
@@ -211,7 +221,13 @@ private fun MainRows(vm: SportsSettingsViewModel, c: SportsConfig, shown: Boolea
         vm.update { it.copy(showLikely = !it.showLikely) }
     }
 
-    StageSettingsHeading(stringResource(R.string.sports_settings_data), 5)
+    StageSettingsHeading(stringResource(R.string.sports_settings_data), 6)
+    val onlineEnabled = c.onlineEventProviders.count { it.enabled }
+    Row(
+        OwnTVIcon.NETWORK, stringResource(R.string.sports_online_event_sources),
+        c.onlineEventProviders.joinToString(", ") { it.name }.ifBlank { null },
+        SettingValue.Opens("$onlineEnabled/${c.onlineEventProviders.size}"),
+    ) { open(SportsSettingsPage.ONLINE) }
     val modes = AutoRebuild.entries
     val stepMode: (Int) -> Unit = { d -> vm.update { s -> s.copy(autoRebuild = modes[(s.autoRebuild.ordinal + d).mod(modes.size)]) } }
     Row(OwnTVIcon.HISTORY, stringResource(R.string.sports_auto_rebuild), stringResource(R.string.sports_auto_rebuild_description),
@@ -510,5 +526,140 @@ private fun RememberedRows(vm: SportsSettingsViewModel, c: SportsConfig) {
         Row(OwnTVIcon.PLAYLIST, name, ch.name, SettingValue.Action(stringResource(R.string.common_delete))) {
             vm.update { it.copy(rememberedChannels = it.rememberedChannels - key) }
         }
+    }
+}
+
+
+/** Settings → Sports → Online event sources: small generic provider endpoint list. */
+@Composable
+private fun OnlineSettingsPage(
+    vm: SportsSettingsViewModel,
+    c: SportsConfig,
+    onBack: () -> Unit,
+    modifier: Modifier,
+) {
+    val context = LocalContext.current
+    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<OnlineProviderConfig?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    val settingsTitle = stringResource(R.string.sports_title)
+    val title = stringResource(R.string.sports_online_event_sources)
+    val importFailed = stringResource(R.string.settings_sources_import_failed)
+
+    if (adding || editing != null) {
+        val initial = editing
+        var name by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
+        var url by remember(initial?.id) { mutableStateOf(initial?.baseUrl ?: "http://127.0.0.1:8765") }
+        var enabled by remember(initial?.id) { mutableStateOf(initial?.enabled ?: true) }
+        val rowsFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            for (attempt in 0 until 10) { androidx.compose.runtime.withFrameNanos { }; if (runCatching { rowsFocus.requestFocus() }.isSuccess) break }
+        }
+        val valid = name.isNotBlank() && (url.trim().startsWith("http://", true) || url.trim().startsWith("https://", true))
+        StageFullPage(
+            parents = listOf(settingsTitle, title),
+            title = stringResource(if (initial == null) R.string.common_create else R.string.common_edit),
+            count = "", onBack = { adding = false; editing = null }, modifier = modifier,
+            rowsFocus = rowsFocus, settingsRoot = false,
+        ) {
+            val nameLabel = stringResource(R.string.common_name)
+            StageFieldRow(
+                OwnTVIcon.PENCIL, nameLabel, name, { name = it },
+                help = SettingHelp(nameLabel, title), backLabel = title,
+            )
+            val urlLabel = stringResource(R.string.setup_server_url)
+            StageFieldRow(
+                OwnTVIcon.PENCIL, urlLabel, url, { url = it },
+                help = SettingHelp(urlLabel, title), keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+                backLabel = title,
+            )
+            val onLabel = stringResource(if (enabled) R.string.common_on else R.string.common_off)
+            StageSettingRow(
+                OwnTVIcon.TILES, onLabel, null, SettingValue.Switch(enabled),
+                onClick = { enabled = !enabled }, help = SettingHelp(onLabel, title),
+            )
+            StageSettingRow(
+                OwnTVIcon.CHECK, stringResource(R.string.common_save), null,
+                SettingValue.Action(stringResource(R.string.common_save)), enabled = valid,
+                onClick = {
+                    if (valid) {
+                        vm.saveOnlineProvider(initial?.id, name, url, enabled)
+                        adding = false; editing = null
+                    }
+                },
+                help = SettingHelp(stringResource(R.string.common_save), title),
+            )
+            if (initial != null) {
+                StageSettingRow(
+                    OwnTVIcon.TRASH, stringResource(R.string.common_delete), null,
+                    SettingValue.Action(stringResource(R.string.common_delete)),
+                    onClick = { vm.deleteOnlineProvider(initial.id); adding = false; editing = null },
+                    help = SettingHelp(stringResource(R.string.common_delete), title),
+                )
+            }
+        }
+    } else {
+        StageFullPage(
+            parents = listOf(settingsTitle, title), title = title, count = "",
+            onBack = onBack, modifier = modifier,
+        ) {
+            c.onlineEventProviders.forEach { p ->
+                StageSettingRow(
+                    icon = OwnTVIcon.NETWORK, title = p.name, desc = p.baseUrl,
+                    value = SettingValue.Switch(p.enabled),
+                    onClick = { vm.toggleOnlineProvider(p.id) },
+                    onLongClick = { editing = p },
+                    help = SettingHelp(
+                        p.name, title,
+                        hints = listOf(
+                            stringResource(R.string.common_ok) to stringResource(R.string.common_on) + "/" + stringResource(R.string.common_off),
+                            stringResource(R.string.content_key_hold_ok) to stringResource(R.string.common_edit),
+                        ),
+                    ),
+                )
+            }
+            StageSettingRow(
+                OwnTVIcon.ADD, stringResource(R.string.common_create), null,
+                SettingValue.Opens(null), onClick = { adding = true }, help = SettingHelp(stringResource(R.string.common_create), title),
+            )
+            StageSettingRow(
+                OwnTVIcon.DOWNLOADS, stringResource(R.string.sports_online_import), null,
+                SettingValue.Opens(null), onClick = { importing = true }, help = SettingHelp(stringResource(R.string.sports_online_import), title),
+            )
+            StageSettingRow(
+                OwnTVIcon.BACKUP, stringResource(R.string.sports_online_export), null,
+                SettingValue.Opens(null), onClick = { exporting = true }, help = SettingHelp(stringResource(R.string.sports_online_export), title),
+            )
+        }
+    }
+
+    if (importing) {
+        TextInputDialog(
+            title = stringResource(R.string.sports_online_import),
+            label = stringResource(R.string.sports_online_import),
+            allowBlank = false,
+            onDismiss = { importing = false },
+            onConfirm = { text ->
+                if (vm.importOnlineProviders(text).isSuccess) importing = false
+                else Toast.makeText(context, importFailed, Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+    if (exporting) {
+        val json = remember { vm.exportOnlineProviders() }
+        TextInputDialog(
+            title = stringResource(R.string.sports_online_export),
+            label = stringResource(R.string.sports_online_export),
+            initial = json,
+            confirmLabel = stringResource(R.string.common_done),
+            onDismiss = { exporting = false },
+            onConfirm = { text ->
+                runCatching {
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("providers", text))
+                }
+                exporting = false
+            },
+        )
     }
 }

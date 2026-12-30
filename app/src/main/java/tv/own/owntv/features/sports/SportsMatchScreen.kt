@@ -59,6 +59,8 @@ import tv.own.owntv.core.sports.model.MatchState
 import tv.own.owntv.core.sports.model.MatchSummary
 import tv.own.owntv.core.sports.model.Sport
 import tv.own.owntv.core.sports.model.StandingsTable
+import tv.own.owntv.core.sports.online.OnlineEvent
+import tv.own.owntv.core.sports.online.OnlineStreamSource
 import tv.own.owntv.features.epg.GuideVideo
 import tv.own.owntv.features.live.LiveViewModel
 import tv.own.owntv.ui.components.ChannelLogoTile
@@ -90,7 +92,7 @@ internal fun initialMatchFocus(canFind: Boolean, remembered: Boolean): MatchFocu
  * The match page's tabs. ESPN's summary carries no meetings, so in Head to head's place is
  * Form: each side's last five games.
  */
-private enum class MatchTab { TIMELINE, STATS, LINEUPS, TABLE, FORM, BROADCASTS }
+private enum class MatchTab { TIMELINE, STATS, LINEUPS, TABLE, FORM, BROADCASTS, ONLINE }
 
 /** The tier colours of the reasons: guide green, event blue, your pick gold, likely muted. */
 internal val TierGuide = Color(0xFF9FE07E)
@@ -113,6 +115,7 @@ fun SportsMatchScreen(
     onOpenLeague: (Match) -> Unit,
     onOpenTeam: (TeamRef) -> Unit,
     onAddPlaylist: () -> Unit,
+    onPlayOnline: (OnlineEvent, OnlineStreamSource) -> Unit,
     onBack: () -> Unit,
     contentStart: Dp,
     modifier: Modifier = Modifier,
@@ -229,7 +232,9 @@ fun SportsMatchScreen(
                         val tabs = MatchTab.entries.filter {
                             (it != MatchTab.TABLE || state.standings?.groups?.any { g -> g.rows.isNotEmpty() } == true) &&
                                 (it != MatchTab.STATS || !state.summary?.stats.isNullOrEmpty()) &&
-                                (it != MatchTab.LINEUPS || !state.summary?.lineups.isNullOrEmpty()) && (it != MatchTab.FORM || !state.summary?.form.isNullOrEmpty())
+                                (it != MatchTab.LINEUPS || !state.summary?.lineups.isNullOrEmpty()) &&
+                                (it != MatchTab.FORM || !state.summary?.form.isNullOrEmpty()) &&
+                                (it != MatchTab.ONLINE || state.onlineEvents.isNotEmpty())
                         }
                         tabs.forEach { t ->
                             StageTab(
@@ -255,6 +260,39 @@ fun SportsMatchScreen(
                     MatchTab.TABLE -> item { TablePreview(state.standings, m, onOpenLeague) }
                     MatchTab.FORM -> item { Form(m, state.summary) }
                     MatchTab.BROADCASTS -> item { Broadcasts(m, (state.search as? ChannelSearch.Found)?.options) }
+                    MatchTab.ONLINE -> item {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 18.mpx, vertical = 6.mpx)) {
+                            state.onlineEvents.flatMap { e -> e.sources.sortedBy { it.priority }.map { e to it } }
+                                .forEach { (e, src) ->
+                                    val meta = listOfNotNull(
+                                        src.providerName, src.quality, src.language?.let { languageName(it) },
+                                        src.kind, if (e.isLive) stringResource(R.string.player_live) else null,
+                                        if (src.requiresProxy) stringResource(R.string.common_proxy) else null,
+                                    ).joinToString(stringResource(R.string.content_epg_bits_separator))
+                                    StageRow(
+                                        onClick = { onPlayOnline(e, src) },
+                                        height = 78.mpx,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalPadding = 12.mpx,
+                                    ) { focused ->
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                src.label ?: src.providerName,
+                                                style = stageText(20, 700),
+                                                color = if (focused) StageColors.Text else StageColors.Body,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                listOf(e.title, meta).joinToString(stringResource(R.string.content_epg_bits_separator)),
+                                                style = stageText(17, 500), color = StageColors.Muted,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        OwnTVIcon(OwnTVIcon.PLAY, if (focused) StageColors.Text else StageColors.Muted)
+                                    }
+                                }
+                        }
+                    }
                 }
             }
             }
@@ -355,6 +393,7 @@ private fun MatchTab.label(sport: Sport): Int = when (this) {
     MatchTab.TABLE -> if (sport == Sport.SOCCER) R.string.sports_tab_table else R.string.sports_tab_standings
     MatchTab.FORM -> R.string.sports_table_form
     MatchTab.BROADCASTS -> R.string.sports_tab_broadcasts
+    MatchTab.ONLINE -> R.string.sports_watch_online
 }
 
 /**

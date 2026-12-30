@@ -59,6 +59,10 @@ import tv.own.owntv.core.sports.model.MatchSummary
 import tv.own.owntv.core.sports.model.StandingsTable
 import tv.own.owntv.core.sports.model.Sport
 import tv.own.owntv.core.sports.model.Team
+import tv.own.owntv.core.sports.online.OnlineEvent
+import tv.own.owntv.core.sports.online.OnlineEventBoard
+import tv.own.owntv.core.sports.online.OnlineEventRepository
+import tv.own.owntv.core.sports.online.OnlineResolveResult
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
@@ -154,6 +158,7 @@ data class MatchPageState(
     val filter: WatchFilter,
     val playlists: List<Pair<Long, String>>,
     val preferredLanguages: List<String>,
+    val onlineEvents: List<OnlineEvent> = emptyList(),
 ) {
     val hasPlaylist: Boolean get() = playlists.isNotEmpty()
 }
@@ -205,6 +210,7 @@ data class SportsHubState(
 class SportsViewModel(
     private val settings: SettingsRepository,
     private val repository: SportsRepository,
+    private val onlineRepository: OnlineEventRepository,
     private val watchReader: WatchReader,
     private val onChannels: SportOnChannels,
     private val alerts: SportsAlertsSetup,
@@ -218,6 +224,14 @@ class SportsViewModel(
     private val config = settings.activeSportsConfig.distinctUntilChanged()
 
     private val board = repository.observe(Demand.Hub)
+
+    /** Online provider events merged for the open match page only (no network while no match is open). */
+    private val onlineBoard: StateFlow<OnlineEventBoard> = combine(config, repository.board) { c, b -> c to b.matches }
+        .flatMapLatest { (c, matches) ->
+            if (c.onlineEventProviders.none { it.enabled }) flowOf(OnlineEventBoard())
+            else flow { emit(onlineRepository.board(c.onlineEventProviders, matches)) }.flowOn(Dispatchers.IO)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OnlineEventBoard())
 
     /** The profile's live playlists (id → name), for the filter panel's Playlist choice. */
     private val playlists = activeProfileSources(settings, sourceDao)
@@ -390,7 +404,7 @@ class SportsViewModel(
                 }
             }
         }.flowOn(Dispatchers.Default)
-        combine(boards, config, search, pageFilter, playlists) { b, c, s, f, lists ->
+        val base = combine(boards, config, search, pageFilter, playlists) { b, c, s, f, lists ->
             val appLanguage = Locale.getDefault().language
             val filter = f ?: WatchFilter.from(c, appLanguage, lists.map { it.first })
             val preferred = c.preferredLanguages(appLanguage).toList()
@@ -407,6 +421,7 @@ class SportsViewModel(
                 preferredLanguages = preferred,
             )
         }
+        combine(base, onlineBoard) { state, online -> state.copy(onlineEvents = online.forMatch(m.key)) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // --- The Leagues tab ----------------------------------------------------------------------------
@@ -516,6 +531,10 @@ class SportsViewModel(
             )
         }
     }
+
+    /** Resolve an online event's stream through the profile's provider(s). */
+    suspend fun resolveOnline(event: OnlineEvent, sourceId: String? = null): OnlineResolveResult =
+        onlineRepository.resolve(event, sourceId, config.first().onlineEventProviders)
 
     /** Hold OK on a channel: "Always use for <competition>". */
     fun rememberChannel(match: Match, channel: ChannelEntity) = viewModelScope.launch {

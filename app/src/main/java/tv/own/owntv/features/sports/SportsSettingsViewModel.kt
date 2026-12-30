@@ -21,6 +21,8 @@ import tv.own.owntv.core.sports.SportsRepository
 import tv.own.owntv.core.sports.SportsSource
 import tv.own.owntv.core.sports.SportsSuggestion
 import tv.own.owntv.core.sports.SportsTeamSearch
+import tv.own.owntv.core.sports.online.OnlineEventProviders
+import tv.own.owntv.core.sports.online.OnlineProviderConfig
 import java.util.Locale
 
 /**
@@ -64,6 +66,42 @@ class SportsSettingsViewModel(
 
     fun update(transform: (SportsConfig) -> SportsConfig) = viewModelScope.launch {
         settings.updateSportsConfig(settings.activeProfileIdNow(), transform)
+    }
+
+    // --- Online event source providers (generic JSON provider endpoints, stored in SportsConfig) ---
+
+    fun saveOnlineProvider(originalId: String?, name: String, baseUrl: String, enabled: Boolean) = update { c ->
+        val list = c.onlineEventProviders
+        val id = originalId ?: run {
+            var n = 1
+            while (list.any { it.id == "provider-$n" }) n++
+            "provider-$n"
+        }
+        val old = list.firstOrNull { it.id == id }
+        val next = OnlineProviderConfig(id, name.trim().ifEmpty { id }, baseUrl.trim(), enabled)
+        val updated = if (old == null) list + next else list.map { if (it.id == id) next else it }
+        val cleaned = OnlineEventProviders.sanitize(updated)
+        if (old == null && cleaned.none { it.id == id }) c else c.copy(onlineEventProviders = cleaned)
+    }
+
+    fun deleteOnlineProvider(id: String) = update { c ->
+        c.copy(onlineEventProviders = c.onlineEventProviders.filterNot { it.id == id })
+    }
+
+    fun toggleOnlineProvider(id: String) = update { c ->
+        c.copy(onlineEventProviders = c.onlineEventProviders.map { if (it.id == id) it.copy(enabled = !it.enabled) else it })
+    }
+
+    fun exportOnlineProviders(): String = OnlineEventProviders.exportJson(config.value.onlineEventProviders)
+
+    fun importOnlineProviders(text: String) = runCatching {
+        val imported = OnlineEventProviders.fromJson(text).getOrThrow()
+        update { c ->
+            val merged = LinkedHashMap<String, OnlineProviderConfig>()
+            c.onlineEventProviders.forEach { merged[it.id] = it }
+            imported.forEach { merged[it.id] = it }
+            c.copy(onlineEventProviders = merged.values.toList())
+        }
     }
 
     fun setShownInMenu(on: Boolean) = viewModelScope.launch {

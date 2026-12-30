@@ -87,6 +87,8 @@ import tv.own.owntv.core.parser.XtreamClient
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SourceOverrides
 import tv.own.owntv.core.settings.SettingsRepository
+import tv.own.owntv.core.network.StreamHeaders
+import tv.own.owntv.core.sports.online.ResolvedOnlineStream
 import tv.own.owntv.player.LiveExoWatchdog
 import tv.own.owntv.player.LiveProgramme
 import tv.own.owntv.player.OwnTVPlayer
@@ -1876,6 +1878,25 @@ class LiveViewModel(
     fun tunePicked(channel: ChannelEntity) {
         zapList.keepOrArmFor(channel)
         ensurePlaying(channel)
+    }
+
+    /**
+     * Play a resolved online event stream through the same live engine ladder as any channel,
+     * using a transient in-memory channel only (no Live TV channel or EPG row is created).
+     */
+    fun playOnlineStream(stream: ResolvedOnlineStream) {
+        val auth = (stream.eventId + stream.url).hashCode().toLong().let { if (it < 0) -it else it }
+        val transient = ChannelEntity(
+            id = -1_000_000L - (auth % 1_000_000_000L),
+            sourceId = Long.MIN_VALUE,
+            name = stream.eventTitle,
+            streamUrl = stream.url,
+            httpHeaders = StreamHeaders.encode(stream.headers),
+        )
+        tuned(transient)
+        clearTimeshift()
+        _catchupActive.value = false
+        live.launch { live.start(transient, null) }
     }
 
     /** [ensurePlaying] without forgetting the zap press: the tune a CH+/- step opens, timed from that press. */

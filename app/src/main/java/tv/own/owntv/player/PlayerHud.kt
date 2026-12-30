@@ -105,10 +105,22 @@ internal enum class HudDialog { NONE, AUDIO, SUBS, SPEED, ZOOM, QUALITY, VOLUME,
  * [load] is read as the list opens, never on a zap; [playingId] marks the one on screen; [onPick]
  * tunes the pick through Live TV's normal tune.
  */
+class HudOnlineSource(
+    val key: String,
+    val title: String,
+    val subtitle: String?,
+    val live: Boolean,
+    val event: tv.own.owntv.core.sports.online.OnlineEvent,
+    val source: tv.own.owntv.core.sports.online.OnlineStreamSource,
+    val playing: Boolean,
+)
+
 class HudSources(
     val load: suspend () -> List<tv.own.owntv.core.live.ChannelVersion>,
     val playingId: Long,
     val onPick: (tv.own.owntv.core.database.entity.ChannelEntity) -> Unit,
+    val loadOnline: suspend () -> List<HudOnlineSource> = { emptyList() },
+    val onPickOnline: suspend (HudOnlineSource) -> Unit = {},
 )
 
 /** The guide's answer for "Go back to…"'s first row; held in a box so "answered: no row" differs from "not answered yet". */

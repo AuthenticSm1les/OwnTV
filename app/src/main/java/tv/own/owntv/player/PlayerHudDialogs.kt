@@ -15,7 +15,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -354,7 +356,10 @@ internal fun ZoomDialog(current: ZoomMode, onSelect: (ZoomMode) -> Unit, onDismi
 @Composable
 internal fun SourcesDialog(sources: HudSources, onDismiss: () -> Unit) {
     val versions by produceState<List<tv.own.owntv.core.live.ChannelVersion>?>(null) { value = sources.load() }
+    val online by produceState<List<HudOnlineSource>>(emptyList()) { value = sources.loadOnline() }
     val list = versions ?: return
+    val onlineList = online
+    val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { requestFocusRetrying(focus) }
     BackHandler { onDismiss() }
@@ -374,8 +379,22 @@ internal fun SourcesDialog(sources: HudSources, onDismiss: () -> Unit) {
                 onClick = { onDismiss(); if (!playing) sources.onPick(v.channel) },
             )
         }
+        items(onlineList.size) { index ->
+            val o = onlineList[index]
+            tv.own.owntv.ui.stage.StagePopupOption(
+                title = o.title,
+                subtitle = o.subtitle,
+                value = if (o.live) stringResource(R.string.player_live) else null,
+                chosen = o.playing,
+                leading = { f -> tv.own.owntv.ui.stage.StagePopupRadio(o.playing, f) },
+                onClick = {
+                    onDismiss()
+                    scope.launch { sources.onPickOnline(o) }
+                },
+            )
+        }
         // Only the channel itself: say so, rather than leave a list of one that looks like a fault.
-        if (list.size <= 1) item {
+        if (list.size <= 1 && onlineList.isEmpty()) item {
             tv.own.owntv.ui.stage.StagePopupOption(title = stringResource(R.string.player_sources_none), onClick = onDismiss, enabled = false)
         }
     }

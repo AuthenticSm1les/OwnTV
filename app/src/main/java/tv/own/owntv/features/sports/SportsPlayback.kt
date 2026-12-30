@@ -27,10 +27,17 @@ import tv.own.owntv.core.sports.WatchList
 import tv.own.owntv.core.sports.WatchOption
 import tv.own.owntv.core.sports.WatchReader
 import tv.own.owntv.core.sports.model.Match
+import tv.own.owntv.core.sports.online.OnlineEvent
+import tv.own.owntv.core.sports.online.OnlineEventRepository
+import tv.own.owntv.core.sports.online.OnlineResolveResult
+import tv.own.owntv.core.sports.online.ResolvedOnlineStream
 import java.util.Locale
 
 /** A channel started from a match: the match, and every channel showing it, best first (after the filter). */
 data class SportsSession(val match: Match, val options: List<WatchOption>)
+
+/** An online event stream playing (or last tried) from a match page. */
+data class OnlineSession(val event: OnlineEvent, val stream: ResolvedOnlineStream)
 
 /**
  * What the player knows about Sports: which match the playing channel was started from, its
@@ -43,9 +50,35 @@ class SportsPlayback(
     private val sourceDao: SourceDao,
     private val repository: SportsRepository,
     private val watchReader: WatchReader,
+    private val onlineRepository: OnlineEventRepository,
 ) {
     private val _session = MutableStateFlow<SportsSession?>(null)
     val session: StateFlow<SportsSession?> = _session.asStateFlow()
+
+    private val _onlineSession = MutableStateFlow<OnlineSession?>(null)
+    val onlineSession: StateFlow<OnlineSession?> = _onlineSession.asStateFlow()
+
+    fun startOnline(event: OnlineEvent, stream: ResolvedOnlineStream) {
+        _onlineSession.value = OnlineSession(event, stream)
+    }
+
+    /** Online events merged with the current ESPN board for [match], using the profile's providers. */
+    suspend fun onlineFor(match: Match): List<OnlineEvent> {
+        val c = settings.activeSportsConfig.first()
+        if (c.onlineEventProviders.none { it.enabled }) return emptyList()
+        return onlineRepository.board(c.onlineEventProviders, repository.board.value.matches).forMatch(match.key)
+    }
+
+    suspend fun onlineEventsForCurrent(): List<OnlineEvent> {
+        _onlineSession.value?.let { return listOf(it.event) }
+        val m = _session.value?.match ?: return emptyList()
+        return onlineFor(m)
+    }
+
+    suspend fun resolveOnline(event: OnlineEvent, sourceId: String? = null): OnlineResolveResult {
+        val c = settings.activeSportsConfig.first()
+        return onlineRepository.resolve(event, sourceId, c.onlineEventProviders)
+    }
 
     /** The match page the player's *Match* button asked for, and the channel Back from it returns to. */
     val pendingMatch = MutableStateFlow<Pair<Match, ChannelEntity?>?>(null)

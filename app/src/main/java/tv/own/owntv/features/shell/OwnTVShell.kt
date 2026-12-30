@@ -1606,6 +1606,7 @@ fun OwnTVShell(
 
                         selectedSection == MainSection.SPORTS -> tv.own.owntv.features.sports.SportsScreen(
                             onPlayChannel = { ch, zap -> scope.launch { if (liveVm.ensurePlayingByIdAsync(ch.id, zap)) openFullscreen(MainSection.LIVE_TV) } },
+                            onPlayOnline = { stream -> liveVm.playOnlineStream(stream); openFullscreen(MainSection.SPORTS) },
                             onAddPlaylist = { onSelectSection(MainSection.SETTINGS) },
                             onChildFocused = { focusedLayer = ShellLayer.CONTENT },
                             onEntryHook = { sportsEntry = it },
@@ -1892,7 +1893,9 @@ fun OwnTVShell(
                 // Sports Hub: the extras exist only while the playing channel is one of the match's.
                 val sportsPlayback = koinInject<tv.own.owntv.features.sports.SportsPlayback>()
                 val sportsSession by sportsPlayback.session.collectAsStateWithLifecycle()
+                val sportsOnlineSession by sportsPlayback.onlineSession.collectAsStateWithLifecycle()
                 val sportsConfig by settingsRepo.activeSportsConfig.collectAsStateWithLifecycle(tv.own.owntv.core.sports.SportsConfig())
+                val onlineSep = stringResource(R.string.content_epg_bits_separator)
                 val matchSession = sportsSession?.takeIf { s -> isTunedLive && s.options.any { it.channel.id == previewChannel?.id } }
                 var showOtherChannels by remember { mutableStateOf(false) }
                 // Names the catch-up button; the press asks again.
@@ -2057,10 +2060,39 @@ fun OwnTVShell(
                     onOtherChannels = matchSession?.takeIf { it.options.size > 1 }?.let { { showOtherChannels = true } },
                     otherChannelsCount = (matchSession?.options?.size ?: 1) - 1,
                     onToastOk = goalToast?.let { a -> { switchToMatch(a.match) } },
-                    // The channel's other versions, read when the button is pressed; a pick is an
-                    // ordinary tune, the same as picking it in the channel list.
-                    sources = previewChannel?.takeIf { isTunedLive }?.let { ch ->
-                        tv.own.owntv.player.HudSources(load = { channelVersions.of(ch) }, playingId = ch.id, onPick = liveVm::tunePicked)
+                    // The channel's other versions plus online event streams for this match, read when
+                    // the button is pressed; a pick tunes that source through the normal player.
+                    sources = previewChannel?.takeIf { isTunedLive || sportsOnlineSession != null }?.let { ch ->
+                        val onlineSession = sportsOnlineSession
+                        tv.own.owntv.player.HudSources(
+                            load = { if (matchSession == null && onlineSession != null) emptyList() else channelVersions.of(ch) },
+                            playingId = ch.id,
+                            onPick = liveVm::tunePicked,
+                            loadOnline = {
+                                sportsPlayback.onlineEventsForCurrent().flatMap { e ->
+                                    e.sources.sortedBy { it.priority }.map { s ->
+                                        tv.own.owntv.player.HudOnlineSource(
+                                            key = "${e.id}|${s.id}",
+                                            title = s.label ?: s.providerName,
+                                            subtitle = listOfNotNull(e.title, s.quality, s.language).joinToString(onlineSep),
+                                            live = e.isLive,
+                                            event = e,
+                                            source = s,
+                                            playing = onlineSession?.event?.id == e.id && onlineSession.stream.sourceId == s.id,
+                                        )
+                                    }
+                                }
+                            },
+                            onPickOnline = { picked ->
+                                when (val result = sportsPlayback.resolveOnline(picked.event, picked.source.id)) {
+                                    is tv.own.owntv.core.sports.online.OnlineResolveResult.Success -> {
+                                        sportsPlayback.startOnline(picked.event, result.stream)
+                                        liveVm.playOnlineStream(result.stream)
+                                    }
+                                    else -> Unit
+                                }
+                            },
+                        )
                     },
                     modifier = Modifier.fillMaxSize(),
                 )

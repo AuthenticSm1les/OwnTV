@@ -14,23 +14,33 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import tv.own.owntv.R
 import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.sports.model.League
 import tv.own.owntv.core.sports.model.Match
+import tv.own.owntv.core.sports.online.OnlineEvent
+import tv.own.owntv.core.sports.online.OnlineResolveResult
+import tv.own.owntv.core.sports.online.OnlineStreamSource
+import tv.own.owntv.core.sports.online.ResolvedOnlineStream
 import tv.own.owntv.features.live.LiveViewModel
 import tv.own.owntv.ui.stage.StageKeyHints
 import tv.own.owntv.ui.theme.mpx
 import java.time.LocalDate
+import android.widget.Toast
 
 /** A page over the tabs: a match, or a team. Back returns to the one below, then to the tab. */
 private sealed interface SportsPage {
@@ -46,6 +56,7 @@ private sealed interface SportsPage {
 @Composable
 fun SportsScreen(
     onPlayChannel: (ChannelEntity, List<ChannelEntity>) -> Unit,
+    onPlayOnline: (ResolvedOnlineStream) -> Unit,
     onAddPlaylist: () -> Unit,
     onChildFocused: () -> Unit,
     onEntryHook: (((() -> Boolean)?) -> Unit)?,
@@ -78,6 +89,20 @@ fun SportsScreen(
     val back: () -> Unit = {
         stack.removeLastOrNull()
         vm.open((stack.lastOrNull() as? SportsPage.MatchPage)?.match)
+    }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val onlineUnavailable = stringResource(R.string.sports_online_unavailable)
+    val playOnline: (OnlineEvent, OnlineStreamSource) -> Unit = { event, source ->
+        scope.launch {
+            when (val result = vm.resolveOnline(event, source.id)) {
+                is OnlineResolveResult.Success -> {
+                    playback.startOnline(event, result.stream)
+                    onPlayOnline(result.stream)
+                }
+                is OnlineResolveResult.Failure -> Toast.makeText(context, onlineUnavailable, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
     // A league from a match page or the Calendar: that league in the Leagues tab, the pages closed.
     // Each tab draws its own header, so after a switch the new header's open tab takes focus.
@@ -129,6 +154,7 @@ fun SportsScreen(
                 onOpenLeague = { m -> openLeague(League.keyOf(m.sport, m.leagueSlug)) },
                 onOpenTeam = openTeam,
                 onAddPlaylist = onAddPlaylist,
+                onPlayOnline = playOnline,
                 onBack = {
                     val ch = returnTo
                     returnTo = null
