@@ -8,6 +8,7 @@ import tv.own.owntv.core.model.LiveChannelRef
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.LiveSource
 import tv.own.owntv.core.model.ResolvedLiveSource
+import tv.own.owntv.core.model.TunePlan
 
 /** Pure logical-channel UI helpers: identity, customization keys and the legacy source adapter seam. */
 class LiveChannelUiTest {
@@ -68,26 +69,25 @@ class LiveChannelUiTest {
     }
 
     @Test
-    fun `source adapter keeps the logical identity and display metadata`() {
-        val r = row(source(101, playlist = 3), source(102, playlist = 4))
-        val adapter = r.toSourceAdapter(r.sources[1])
-        assertEquals(102L, adapter.id)
-        assertEquals(11L, adapter.channelId)
-        assertEquals(4L, adapter.sourceId)
-        assertEquals("Sky Cinema", adapter.name)
-        assertEquals(42, adapter.number)
-        assertEquals("http://example.test/102.ts", adapter.streamUrl)
+    fun `display channel keeps the logical identity and display metadata`() {
+        val r = row(source(101, playlist = 3), source(102, playlist = 4), categories = setOf(7L))
+        val display = r.toDisplayChannel()
+        assertEquals(11L, display.id)
+        assertEquals(11L, display.channelId)
+        assertEquals("Sky Cinema", display.name)
+        assertEquals(42, display.number)
+        assertEquals("http://example.test/101.ts", display.streamUrl)
+        assertEquals(7L, display.categoryId)
     }
 
     @Test
-    fun `legacy adapter carries the widest archive across active sources`() {
+    fun `display channel carries the widest archive across active sources`() {
         val r = row(source(101, catchup = false), source(102, catchup = true, catchupDays = 7))
         assertTrue(r.catchup)
         assertEquals(7, r.catchupDays)
-        val legacy = r.toLegacyChannelEntity()
-        assertTrue(legacy.catchup)
-        assertEquals(7, legacy.catchupDays)
-        assertEquals(r.sources[0].streamUrl, legacy.streamUrl) // adapter uses the selected source row
+        val display = r.toDisplayChannel()
+        assertTrue(display.catchup)
+        assertEquals(7, display.catchupDays)
     }
 
     @Test
@@ -103,26 +103,17 @@ class LiveChannelUiTest {
     }
 
     @Test
-    fun `playback adapter opens the planner source while keeping the logical channel id`() {
-        val r = row(source(101), source(102, playlist = 4))
-        val resolved = ResolvedLiveSource(
-            channelId = 11L,
-            sourceRowId = 102L,
-            sourceId = 4L,
-            providerName = "Playlist 4",
-            url = "http://resolved.test/102.m3u8",
-            httpHeaders = "X-Test: 1",
-            catchup = true,
-            catchupDays = 3,
+    fun `logical preview source row prefers the chosen candidate else the first candidate`() {
+        val first = ResolvedLiveSource(
+            channelId = 11L, sourceRowId = 101L, sourceId = 3L, url = "http://resolved.test/101.m3u8",
         )
-        val adapter = r.playbackAdapter(resolved, r.sources[1])
-        assertEquals(102L, adapter.id)
-        assertEquals(11L, adapter.channelId)
-        assertEquals(4L, adapter.sourceId)
-        assertEquals("Sky Cinema", adapter.name)
-        assertEquals(42, adapter.number)
-        assertEquals("http://example.test/102.ts", adapter.streamUrl)
-        assertEquals("X-Test: 1", adapter.httpHeaders)
+        val chosen = ResolvedLiveSource(
+            channelId = 11L, sourceRowId = 102L, sourceId = 4L, url = "http://resolved.test/102.m3u8",
+            httpHeaders = "X-Test: 1",
+        )
+        assertEquals(102L, previewSourceRowId(TunePlan(11L, listOf(first, chosen), chosen = chosen)))
+        assertEquals(101L, previewSourceRowId(TunePlan(11L, listOf(first, chosen), chosen = null)))
+        assertEquals(null, previewSourceRowId(TunePlan(11L, emptyList(), chosen = null)))
     }
 
     @Test

@@ -7,7 +7,8 @@ import tv.own.owntv.core.live.ProviderTags
 import tv.own.owntv.core.live.toChannelSourceEntity
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.LiveSource
-import tv.own.owntv.core.model.ResolvedLiveSource
+import tv.own.owntv.core.model.TunePlan
+import tv.own.owntv.core.model.toLegacyChannel
 
 /**
  * App-side view helpers for the full-split logical channel read model.
@@ -50,11 +51,21 @@ val LiveChannelRow.primaryCategoryId: Long?
         ?: sources.firstNotNullOfOrNull { it.categoryId }
         ?: categories.firstOrNull()
 
-/** Logo for display: the active guide feed's icon for the resolved EPG binding, else the channel's logo. */
+/** Source row id a logical preview/tune plan opens first (the chosen candidate, else the first candidate). */
+internal fun previewSourceRowId(plan: TunePlan): Long? =
+    plan.chosen?.sourceRowId ?: plan.candidates.firstOrNull()?.sourceRowId
+
+/**
+ * Logo for display: the active guide feed's icon for the resolved logical EPG binding, else the
+ * channel's logo. Core's EpgLogoStore still takes a LogicalChannelEntity + source rows, so this
+ * builds the lightweight logical view on demand (report: Core lacks a LiveChannelRow overload).
+ */
 val LiveChannelRow.displayLogoUrl: String?
     get() {
-        val key = epgChannelId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-        val epgIcon = key?.let { EpgLogoStore.icons[it] }
+        val epgIcon = EpgLogoStore.iconFor(
+            toLogicalEntity(),
+            sources.map { it.toChannelSourceEntity() },
+        )
         return epgIcon ?: channel.logoUrl ?: primarySource?.logoUrl
     }
 
@@ -115,71 +126,21 @@ data class LiveSourcesSnapshot(
 )
 
 /**
- * Narrow a logical row to its chosen source for legacy seams (player-core's source-row tune controller,
- * Guide/Programme pages, recordings until Phase 2b). Keeps the logical id on `channelId` and the logical
- * display metadata on the row so callbacks back to Live resolve the logical channel.
+ * Display-only source shape for the not-yet-migrated Home Hero cards: carries the logical id on
+ * `id` so taps and lookups key on the logical channel. Built on Core's toLegacyChannel seam.
  */
-fun LiveChannelRow.toSourceAdapter(source: LiveSource? = primarySource): ChannelSourceEntity {
-    val src = source ?: primarySource
-    val base = src?.toChannelSourceEntity()
-        ?: ChannelSourceEntity(sourceId = 0L, channelId = channel.channelId, name = channel.name, streamUrl = "")
-    return base.copy(
+fun LiveChannelRow.toDisplayChannel(): ChannelSourceEntity =
+    channel.toLegacyChannel(source = primarySource).copy(
+        id = channel.channelId,
         channelId = channel.channelId,
-        identityKey = channel.identityKey,
-        sourceId = base.sourceId,
         name = channel.name,
-        providerName = base.providerName ?: channel.originalName,
         logoUrl = displayLogoUrl,
-        epgChannelId = epgChannelId ?: base.epgChannelId,
+        epgChannelId = epgChannelId ?: channel.epgChannelId,
         number = channel.number,
-        categoryId = src?.categoryId ?: primaryCategoryId,
-    )
-}
-
-/** Legacy-shaped channel carrying the logical channel's widest archive window (guide/timeshift seams). */
-fun LiveChannelRow.toLegacyChannelEntity(source: LiveSource? = primarySource): ChannelSourceEntity =
-    toSourceAdapter(source).copy(
+        categoryId = primaryCategoryId,
         catchup = catchup,
         catchupDays = catchupDays,
     )
-
-/**
- * Display-only source shape for the not-yet-migrated More Favorites/History cards: carries the logical
- * id on `id` so taps, counts and `onNow` lookups all key on the same logical channel.
- */
-fun LiveChannelRow.toDisplayChannel(): ChannelSourceEntity =
-    toLegacyChannelEntity().copy(id = channel.channelId)
-
-/** Player-core adapter for a planned source: keeps the source row id + playlist and logical display identity. */
-fun LiveChannelRow.playbackAdapter(
-    resolved: ResolvedLiveSource,
-    source: LiveSource?,
-): ChannelSourceEntity {
-    val base = source?.toChannelSourceEntity() ?: ChannelSourceEntity(
-        id = resolved.sourceRowId,
-        channelId = channel.channelId,
-        sourceId = resolved.sourceId,
-        name = channel.name,
-        streamUrl = resolved.url,
-    )
-    return base.copy(
-        channelId = channel.channelId,
-        sourceId = resolved.sourceId,
-        name = channel.name,
-        providerName = base.providerName ?: channel.originalName,
-        logoUrl = displayLogoUrl,
-        epgChannelId = epgChannelId ?: base.epgChannelId,
-        number = channel.number,
-        categoryId = base.categoryId ?: primaryCategoryId,
-        streamUrl = base.streamUrl.ifBlank { resolved.url },
-        httpHeaders = base.httpHeaders ?: resolved.httpHeaders,
-        drmConfig = base.drmConfig ?: resolved.drmConfig,
-        manifestType = base.manifestType ?: resolved.manifestType,
-        directSource = base.directSource ?: resolved.directSource,
-        catchup = base.catchup,
-        catchupDays = base.catchupDays,
-    )
-}
 
 /** Convert a resolved source back to a logical-channel entity for the Core logical guide/archive APIs. */
 fun LiveChannelRow.toLogicalEntity(): LogicalChannelEntity = LogicalChannelEntity(

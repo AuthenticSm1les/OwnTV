@@ -101,6 +101,9 @@ class BackupViewModel(
         ) : State
         data class Error(val kind: BackupError) : State
 
+        /** The backup file was written by a newer app build than this one understands. */
+        data class TooNew(val fileVersion: Int, val supportedVersion: Int) : State
+
         /**
          * The file has profiles named like ones here: ask what to do with each ([clashes]). Merging or
          * replacing a protected one other than the profile in use ([protectedIds], [activeId]) asks one
@@ -175,7 +178,7 @@ class BackupViewModel(
             }
             backup.sectionsIn(file).fold(
                 onSuccess = { _state.value = State.ChooseRestore(file, it.sections, it.encrypted, fromOtherDevice = it.fromOtherDevice) },
-                onFailure = { _state.value = State.Error(BackupError.READ) }
+                onFailure = { _state.value = backupFailureState(it, BackupError.READ) }
             )
         }
     }
@@ -190,7 +193,7 @@ class BackupViewModel(
                     _state.value = if (it is BackupManager.WrongPasswordException) {
                         State.NeedPassword(file, sections = null, retry = true)
                     } else {
-                        State.Error(BackupError.READ)
+                        backupFailureState(it, BackupError.READ)
                     }
                 },
             )
@@ -211,7 +214,13 @@ class BackupViewModel(
         viewModelScope.launch {
             _state.value = State.Working
             if (choices == null) {
-                val clashes = backup.sectionsIn(file, backupPassword).getOrNull()?.clashes.orEmpty()
+                val inspection = backup.sectionsIn(file, backupPassword)
+                val failure = inspection.exceptionOrNull()
+                if (failure is BackupManager.BackupTooNewException) {
+                    _state.value = backupFailureState(failure, BackupError.IMPORT)
+                    return@launch
+                }
+                val clashes = inspection.getOrNull()?.clashes.orEmpty()
                 if (clashes.isNotEmpty()) {
                     _state.value = State.ProfileClashes(
                         file, sections, backupPassword, deviceSettings, clashes,
@@ -235,7 +244,7 @@ class BackupViewModel(
                     if (it is BackupManager.WrongPasswordException) {
                         _state.value = State.NeedPassword(file, sections, retry = true, deviceSettings = deviceSettings)
                     } else {
-                        _state.value = State.Error(BackupError.IMPORT)
+                        _state.value = backupFailureState(it, BackupError.IMPORT)
                     }
                 },
             )
@@ -260,3 +269,11 @@ class BackupViewModel(
 
     fun reset() { _state.value = State.Idle }
 }
+
+/** Maps a restore failure to the UI state, keeping the newer-file version error typed. */
+internal fun backupFailureState(error: Throwable, fallback: BackupError): BackupViewModel.State =
+    if (error is BackupManager.BackupTooNewException) {
+        BackupViewModel.State.TooNew(error.fileVersion, error.supportedVersion)
+    } else {
+        BackupViewModel.State.Error(fallback)
+    }

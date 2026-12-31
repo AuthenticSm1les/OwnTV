@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import tv.own.owntv.core.database.dao.SourceDao
-import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.reminder.ReminderManager
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SettingsRepository
@@ -32,7 +31,7 @@ import tv.own.owntv.core.sports.Demand
 import tv.own.owntv.core.sports.RebuildState
 import tv.own.owntv.core.sports.FollowedTeam
 import tv.own.owntv.core.sports.GuideSport
-import tv.own.owntv.core.sports.GuideSportItem
+import tv.own.owntv.core.sports.LogicalGuideSportItem
 import tv.own.owntv.core.sports.SportOnChannels
 import tv.own.owntv.core.sports.SportsAlertsSetup
 import tv.own.owntv.core.sports.CalendarMonth
@@ -51,7 +50,6 @@ import tv.own.owntv.core.sports.SportsRepository
 import tv.own.owntv.core.sports.LogicalWatchList
 import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.WatchFilter
-import tv.own.owntv.core.sports.WatchTier
 import tv.own.owntv.core.sports.WatchReader
 import tv.own.owntv.core.sports.WatchWindow
 import tv.own.owntv.core.sports.model.League
@@ -191,7 +189,7 @@ data class LeagueView(val league: League, val board: SportsBoard, val months: Li
 data class SportsHubState(
     val board: SportsBoard = SportsBoard(),
     val config: SportsConfig = SportsConfig(),
-    val onNow: Map<GuideSport, List<GuideSportItem>> = emptyMap(),
+    val onNow: Map<GuideSport, List<LogicalGuideSportItem>> = emptyMap(),
     val hasPlaylist: Boolean = true,
     val rebuilding: Boolean = false,
     /** Start times of the profile's programme reminders, keyed `start|title`, so a card can show "Reminder". */
@@ -211,7 +209,6 @@ class SportsViewModel(
     private val alerts: SportsAlertsSetup,
     private val reminders: ReminderManager,
     private val playback: SportsPlayback,
-    private val logicalChannels: LogicalChannelRepository,
     private val calendar: SportsCalendar,
     private val teams: SportsTeams,
     sourceDao: SourceDao,
@@ -243,7 +240,7 @@ class SportsViewModel(
     private val onNow = combine(board, hasPlaylist) { b, has -> has to b.matches.filter { it.isLive }.map { it.key } }
         .distinctUntilChanged()
         .flatMapLatest { (has, _) ->
-            if (!has) flowOf(emptyMap()) else onChannels.observe { repository.board.value.matches.filter { it.isLive } }
+            if (!has) flowOf(emptyMap()) else onChannels.observeLogical { repository.board.value.matches.filter { it.isLive } }
         }
         .flowOn(Dispatchers.Default)
         .onStart { emit(emptyMap()) }
@@ -524,8 +521,7 @@ class SportsViewModel(
 
     /** Hold OK on a channel: "Always use for <competition>". */
     fun rememberChannel(match: Match, option: LogicalWatchOption) = viewModelScope.launch {
-        val logical = logicalChannels.logicalEntity(option.channel.channelId) ?: return@launch
-        settings.updateSportsConfig(settings.activeProfileIdNow()) { c -> SportsMemory.remember(c, match, logical) }
+        settings.updateSportsConfig(settings.activeProfileIdNow()) { c -> SportsMemory.remember(c, match, option) }
     }
 
     /** The match page's Following: the competition it is fetched under, in or out of the followed set. */
@@ -550,8 +546,7 @@ class SportsViewModel(
     /** "Remind me" on a match not started yet; the best channel's programme reminder. */
     fun remind(match: Match, channels: List<LogicalWatchOption>) = viewModelScope.launch {
         val pid = settings.activeProfileIdNow()
-        // Core's SportsAlertsSetup has no LogicalWatchOption overload yet; adapt at this boundary.
-        alerts.remind(pid, match, channels.map { it.toReminderWatchOption() }, config.first().reminderLeadMinutes)
+        alerts.remind(pid, match, channels, config.first().reminderLeadMinutes)
     }
 
     /**
@@ -588,19 +583,6 @@ class SportsViewModel(
         val c = config.first()
         val options = watchReader.foundLogical(match) { SportsMemory.rememberedFor(c, it) } ?: return emptyList()
         return LogicalWatchList.of(options, WatchFilter.from(c, Locale.getDefault().language, liveSources.value)).shown
-    }
-
-    /**
-     * Core's SportOnChannels hub row still carries source-row ChannelEntities (GuideSportItem.channels);
-     * resolve them to logical options until Core emits logical rows there.
-     */
-    suspend fun onChannelsOptions(item: GuideSportItem): List<LogicalWatchOption> {
-        val pid = settings.activeProfileIdNow()
-        if (pid < 0) return emptyList()
-        return item.channels.mapNotNull { ch ->
-            val logicalId = ch.channelId?.takeIf { it > 0 } ?: ch.id
-            logicalChannels.channelRow(pid, logicalId)?.let { LogicalWatchOption.fromRow(it, WatchTier.GUIDE, item.title) }
-        }.distinctBy { it.channel.channelId }
     }
 
     companion object {

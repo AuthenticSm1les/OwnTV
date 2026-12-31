@@ -133,10 +133,7 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         startKoin {
             androidLogger(if (BuildConfig.DEBUG) Level.ERROR else Level.NONE)
             androidContext(this@OwnTVApp)
-            // appModule is loaded after dataModule so its logical WatchData override wins over
-            // Core's legacy 7-argument RoomWatchData binding. Everything else in appModule resolves
-            // by type at use time, independent of module order.
-            modules(coreModule, databaseModule, dataModule, playerModule, appModule)
+            modules(coreModule, appModule, databaseModule, dataModule, playerModule)
         }
         Perf.stamp("koin-started")
         // A chosen icon colour ("Later", the first-run pick, a restore) reaches the launcher when the app

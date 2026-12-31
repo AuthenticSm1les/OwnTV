@@ -34,7 +34,6 @@ import tv.own.owntv.core.database.entity.MovieEntity
 import tv.own.owntv.core.database.entity.SeriesEntity
 import tv.own.owntv.core.live.GuideReader
 import tv.own.owntv.core.live.LogicalChannelRepository
-import tv.own.owntv.core.live.toChannelSourceEntity
 import tv.own.owntv.core.live.GuideSlot
 import tv.own.owntv.core.live.LiveKey
 import tv.own.owntv.core.model.LiveChannelRow
@@ -45,7 +44,6 @@ import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.core.sync.local.LocalSyncManager
 import tv.own.owntv.features.live.id
 import tv.own.owntv.features.live.name
-import tv.own.owntv.features.live.toLogicalEntity
 import tv.own.owntv.core.sync.local.PairedDevice
 import tv.own.owntv.core.categorylock.lockAwareCount
 import tv.own.owntv.core.categorylock.sealedCategoryIds
@@ -174,8 +172,7 @@ class MoreCountsViewModel(
         val live = rows
         val now = System.currentTimeMillis()
         val onNow = if (rows.isEmpty()) emptyMap() else guide.onNow(
-            channels = rows.map { it.toLogicalEntity() },
-            sourcesByChannel = rows.associate { row -> row.channel.channelId to row.sources.map { it.toChannelSourceEntity() } },
+            channelIds = rows.map { it.id },
             cust = customize.observe(c.profileId, MediaType.LIVE).first(),
             globalShiftMinutes = settings.epgOffsetMinutes.first(),
             atMs = now,

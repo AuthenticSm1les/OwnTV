@@ -62,6 +62,7 @@ import tv.own.owntv.core.launcher.LauncherDeepLink
 import tv.own.owntv.core.nav.MainSection
 import tv.own.owntv.core.launcher.LauncherIntegrationRepository
 import tv.own.owntv.core.launcher.LauncherLaunch
+import tv.own.owntv.core.launcher.LauncherLaunchResolver
 import tv.own.owntv.core.update.UpdateManager
 import tv.own.owntv.features.update.UpdateDialog
 import tv.own.owntv.features.update.UpdateStatusToast
@@ -82,6 +83,11 @@ import tv.own.owntv.features.live.primaryCategoryId
 import tv.own.owntv.features.live.primarySource
 import tv.own.owntv.features.live.sourceId
 import tv.own.owntv.features.sports.playbackSourceRowId
+import tv.own.owntv.features.settings.StartupLiveResolution
+import tv.own.owntv.features.settings.legacyDeepLinks
+import tv.own.owntv.features.settings.resolveLogicalLiveLink
+import tv.own.owntv.features.settings.resolveStartupLogicalLive
+import tv.own.owntv.features.settings.validateLegacyLiveLaunch
 import tv.own.owntv.features.movies.MoviesScreen
 import tv.own.owntv.features.movies.MovieViewModel
 import tv.own.owntv.features.search.SearchScreen
@@ -293,8 +299,9 @@ fun OwnTVShell(
     // the speaker, so it hands that engine over and takes it back when the player closes.
     val playbackSession = koinInject<tv.own.owntv.player.PlaybackSession>()
     val launcherIntegrationRepository = koinInject<LauncherIntegrationRepository>()
+    val launcherLaunchResolver = koinInject<LauncherLaunchResolver>()
     val startupLogicalChannels = koinInject<tv.own.owntv.core.live.LogicalChannelRepository>()
-    val startupChannelDao = koinInject<tv.own.owntv.core.database.dao.ChannelDao>()
+    val startupLogicalChannelDao = koinInject<tv.own.owntv.core.database.dao.LogicalChannelDao>()
     val startupSourceDao = koinInject<tv.own.owntv.core.database.dao.SourceDao>()
     val homeVm = org.koin.androidx.compose.koinViewModel<HomeViewModel>()
     val movieVm = org.koin.androidx.compose.koinViewModel<MovieViewModel>()
@@ -578,49 +585,40 @@ fun OwnTVShell(
             tv.own.owntv.core.settings.StartupMode.SPECIFIC_CHANNEL -> {
                 val ref = resumeSettings.startupChannel(pid).first()
                 val active = tv.own.owntv.core.repository.activeProfileSources(resumeSettings, startupSourceDao).first()
-                val logical = ref?.let { r ->
-                    resolveLogicalLiveRow(
+                var resolution = ref?.let { r ->
+                    resolveStartupLogicalLive(
                         profileId = pid,
-                        sourceId = r.sourceId,
-                        remoteId = r.remoteId,
-                        name = r.name,
-                        itemId = r.itemId,
+                        ref = r,
+                        launcherResolver = launcherLaunchResolver,
+                        logicalChannelDao = startupLogicalChannelDao,
                         logicalChannels = startupLogicalChannels,
-                        channelDao = startupChannelDao,
                         customize = customizeForLogos,
                         active = active,
                     )
-                }
-                val logicalRow = logical?.row
-                var started = logicalRow != null && playerMode == PlayerMode.NONE &&
-                    liveVm.ensurePlayingByIdAsync(logicalRow.id)
-                if (!started && logicalRow == null && logical?.blocked != true) {
-                    // Legacy fallback for old references whose source row cannot be resolved logically.
+                } ?: StartupLiveResolution.Unresolved
+                if (resolution is StartupLiveResolution.Unresolved && ref != null) {
+                    // Legacy fallback only for old references without full-split logical fields; the
+                    // resolved channel is still re-checked against logical visibility/seals.
                     var launch: LauncherLaunch? = null
-                    if (ref != null) {
-                        if (!ref.remoteId.isNullOrBlank()) {
-                            launch = launcherIntegrationRepository.resolveLaunch(
-                                pid,
-                                LauncherDeepLink.Live(sourceId = ref.sourceId, remoteId = ref.remoteId),
-                            )
-                        }
-                        if (launch == null) {
-                            launch = launcherIntegrationRepository.resolveLaunch(
-                                pid,
-                                LauncherDeepLink.Live(sourceId = ref.sourceId, name = ref.name),
-                            )
-                        }
-                        if (launch == null && ref.itemId > 0L) {
-                            launch = launcherIntegrationRepository.resolveLaunch(
-                                pid,
-                                LauncherDeepLink.Live(sourceId = ref.sourceId, itemId = ref.itemId),
-                            )
-                        }
+                    for (link in ref.legacyDeepLinks()) {
+                        launch = launcherIntegrationRepository.resolveLaunch(pid, link)
+                        if (launch != null) break
                     }
                     val channel = (launch as? LauncherLaunch.Live)?.channel
-                    started = channel != null && playerMode == PlayerMode.NONE &&
-                        liveVm.ensurePlayingByIdAsync(channel.channelId ?: channel.id)
+                    if (channel != null) {
+                        resolution = validateLegacyLiveLaunch(
+                            profileId = pid,
+                            logicalChannelId = channel.channelId,
+                            fallbackChannelId = channel.id,
+                            logicalChannels = startupLogicalChannels,
+                            customize = customizeForLogos,
+                            active = active,
+                        )
+                    }
                 }
+                val started = (resolution as? StartupLiveResolution.Playable)?.channelId?.let { id ->
+                    playerMode == PlayerMode.NONE && liveVm.ensurePlayingByIdAsync(id)
+                } ?: false
                 if (started) {
                     zapSource = MainSection.LIVE_TV
                     playerMode = PlayerMode.FULLSCREEN
@@ -1083,42 +1081,39 @@ fun OwnTVShell(
             }
             is LauncherDeepLink.Live -> {
                 val active = tv.own.owntv.core.repository.activeProfileSources(settingsRepo, startupSourceDao).first()
-                val logical = resolveLogicalLiveRow(
+                var resolution = resolveLogicalLiveLink(
                     profileId = pid,
-                    sourceId = deepLink.sourceId,
-                    remoteId = deepLink.remoteId,
-                    name = deepLink.name,
-                    itemId = deepLink.itemId,
+                    deepLink = deepLink,
+                    launcherResolver = launcherLaunchResolver,
                     logicalChannels = startupLogicalChannels,
-                    channelDao = startupChannelDao,
                     customize = customizeForLogos,
                     active = active,
                 )
-                val logicalRow = logical.row
-                if (logicalRow != null) {
+                if (resolution is StartupLiveResolution.Unresolved) {
+                    // Old links without full-split logical fields fall back to the legacy resolver,
+                    // then are re-checked against logical visibility/seals so a lock cannot be bypassed.
+                    val launch = launcherIntegrationRepository.resolveLaunch(pid, deepLink) as? LauncherLaunch.Live
+                    if (launch != null) {
+                        resolution = validateLegacyLiveLaunch(
+                            profileId = pid,
+                            logicalChannelId = launch.channel.channelId,
+                            fallbackChannelId = launch.channel.id,
+                            logicalChannels = startupLogicalChannels,
+                            customize = customizeForLogos,
+                            active = active,
+                        )
+                    }
+                }
+                if (resolution is StartupLiveResolution.Playable) {
                     onSelectSection(MainSection.LIVE_TV)
                     scope.launch {
-                        if (liveVm.ensurePlayingByIdAsync(logicalRow.id)) {
+                        if (liveVm.ensurePlayingByIdAsync(resolution.channelId)) {
                             openFullscreen(MainSection.LIVE_TV)
                         }
                     }
                     onDeepLinkConsumed()
-                } else if (logical.blocked) {
-                    onDeepLinkConsumed()
                 } else {
-                    // Old links without a resolvable logical row fall back to the legacy resolver.
-                    when (val launch = launcherIntegrationRepository.resolveLaunch(pid, deepLink)) {
-                        is LauncherLaunch.Live -> {
-                            onSelectSection(MainSection.LIVE_TV)
-                            scope.launch {
-                                if (liveVm.ensurePlayingByIdAsync(launch.channel.channelId ?: launch.channel.id)) {
-                                    openFullscreen(MainSection.LIVE_TV)
-                                }
-                            }
-                            onDeepLinkConsumed()
-                        }
-                        else -> onDeepLinkConsumed()
-                    }
+                    onDeepLinkConsumed()
                 }
             }
             else -> when (val launch = launcherIntegrationRepository.resolveLaunch(pid, deepLink)) {
@@ -1865,7 +1860,7 @@ fun OwnTVShell(
           multiviewPickFor?.let { tile ->
               val tileRef = grid.tiles.getOrNull(tile)?.channelRef
               val tileCategoryId = tileRef?.channelId?.let { id ->
-                  liveVm.categoryOf(id) ?: (zapChannels + peekChannels).firstOrNull { it.id == id }?.primaryCategoryId
+                  liveVm.categoriesOf(id).firstOrNull() ?: (zapChannels + peekChannels).firstOrNull { it.id == id }?.primaryCategoryId
               }
               if (showCategoryBrowser) {
                   // Step one, and where the picker always starts: every Live TV category across every
@@ -2569,43 +2564,3 @@ private fun railDetail(section: MainSection, d: RailDetails): String? = when (se
 
 /** How recently ◀ / ▶ or [focusRail] must have happened for a rail visit to open the rail. */
 private const val RAIL_KEY_WINDOW_MS = 400L
-
-/**
- * Resolve a persisted startup reference or launcher live link to a visible, unsealed logical row.
- * Legacy source fields are mapped to their logical channel first; itemId is tried as a logical id
- * (new references) or a legacy source-row id (old links/backups) when no source field matches.
- */
-private data class LogicalLiveResolution(val row: LiveChannelRow? = null, val blocked: Boolean = false)
-
-private suspend fun resolveLogicalLiveRow(
-    profileId: Long,
-    sourceId: Long?,
-    remoteId: String?,
-    name: String?,
-    itemId: Long?,
-    logicalChannels: tv.own.owntv.core.live.LogicalChannelRepository,
-    channelDao: tv.own.owntv.core.database.dao.ChannelDao,
-    customize: tv.own.owntv.core.customize.CustomizationStore,
-    active: tv.own.owntv.core.repository.ActiveProfileSources,
-): LogicalLiveResolution {
-    val sourceRow = when {
-        sourceId != null && sourceId > 0L && !remoteId.isNullOrBlank() ->
-            channelDao.findByRemote(sourceId, remoteId)
-        sourceId != null && sourceId > 0L && !name.isNullOrBlank() ->
-            channelDao.findByName(sourceId, name)
-        itemId != null && itemId > 0L -> channelDao.getById(itemId)
-        else -> null
-    }
-    val ids = buildList {
-        sourceRow?.channelId?.let(::add)
-        if (sourceRow == null && itemId != null && itemId > 0L) add(itemId)
-    }.distinct()
-    for (id in ids) {
-        val row = logicalChannels.channelRow(profileId, id) ?: continue
-        if (sourceRow == null && sourceId != null && sourceId > 0L && row.sources.none { it.sourceId == sourceId }) continue
-        if (!logicalChannels.isVisible(profileId, active, id)) return LogicalLiveResolution(blocked = true)
-        if (row.categories.any { customize.sealsCategory(profileId, it) }) return LogicalLiveResolution(blocked = true)
-        return LogicalLiveResolution(row = row)
-    }
-    return LogicalLiveResolution()
-}

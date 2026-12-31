@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -374,19 +373,17 @@ class CustomizeItemsViewModel(
     /**
      * All logical channels of the category in Customize display order, INCLUDING hidden ones.
      * Provider folders read LogicalChannelDao.pagingByCategory (logical membership); custom categories
-     * read direct membership rows (logical ids) then linked provider folders; manual content_order
-     * positions are applied on top. Active-playlist scope follows [CatInfo.sourceIds].
+     * read direct logical member ids through LogicalChannelRepository then linked provider folders;
+     * manual content_order positions are applied on top. Active-playlist scope follows
+     * [CatInfo.sourceIds]. Core still lacks a full logical customize snapshot (hidden rows, linked
+     * folders and membership/manual order in one API), so this App path keeps that ordering.
      */
     private suspend fun liveOrderedEntities(ci: CatInfo): List<LogicalChannelEntity> = withContext(Dispatchers.IO) {
         val pid = ctx.value.profileId
         if (pid < 0) return@withContext emptyList()
         val folders = customizeForItems.value.foldersOf(ci.contextKey)
         val ordered: List<LogicalChannelEntity> = if (ci.isCustom) {
-            val directIds = customCategoryDao.getAllOnce()
-                .filter { it.profileId == pid && it.mediaType == MediaType.LIVE && it.contextKey == ci.contextKey }
-                .sortedBy { it.position }
-                .map { it.itemId }
-                .distinct()
+            val directIds = logicalChannels.customCategoryMemberIds(pid, ci.contextKey).distinct()
             val directById = if (directIds.isEmpty()) emptyMap() else {
                 directIds.chunked(500).flatMap { logicalChannelDao.findByIds(it) }.associateBy { it.id }
             }
@@ -636,7 +633,9 @@ class CustomizeItemsViewModel(
             if (targets.isEmpty()) flowOf(emptyList())
             else if (ci.mediaType == MediaType.LIVE) {
                 val flows = targets.map { id ->
-                    flow { emit(id to logicalChannels.countVisible(c.profileId, c.active, LiveKey.Custom(id))) }
+                    logicalChannels.observeCustomCategoryCount(c.profileId, flowOf(c.active), id).map { count ->
+                        id to count
+                    }
                 }
                 combine(flows) { pairs ->
                     pairs.map { (id, count) ->
@@ -653,7 +652,7 @@ class CustomizeItemsViewModel(
                     ci.mediaType,
                     targets,
                     ci.sourceIds.ifEmpty { listOf(-1L) },
-                    sealed = emptySet(),
+                    sealed = cust.sealedCategoryIds,
                     linked = cust.linkedFolderIds,
                 )
                     .map { counts ->

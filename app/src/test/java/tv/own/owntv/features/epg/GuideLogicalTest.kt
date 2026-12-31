@@ -5,12 +5,16 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.customize.SectionCustomizations
+import tv.own.owntv.core.database.entity.ChannelSourceEntity
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
 
 class GuideLogicalTest {
 
     private fun prog(id: Long, start: Long, stop: Long, title: String = "P$id") =
         EpgProgrammeEntity(id = id, sourceId = 1, epgChannelId = "guide.ch", startMs = start, stopMs = stop, title = title)
+
+    private fun source(id: Long, catchup: Boolean = false, enabled: Boolean = true) =
+        ChannelSourceEntity(id = id, channelId = 11, sourceId = 1, name = "S$id", streamUrl = "http://x/$id.ts", catchup = catchup, enabled = enabled)
 
     @Test
     fun `guide current and next follow programme bounds`() {
@@ -36,5 +40,16 @@ class GuideLogicalTest {
         assertEquals(30, guideShiftOverride(legacyOnly, listOf(key, legacy)))
         assertNull(guideShiftOverride(SectionCustomizations(), listOf(key, legacy)))
         assertEquals(15, guideShiftMinutes(SectionCustomizations(), listOf(key), globalMinutes = 15))
+    }
+
+    @Test
+    fun `archive guide fill picks first enabled catchup source else primary fallback`() {
+        val primary = source(1)
+        val archive = source(2, catchup = true)
+        val disabledArchive = source(3, catchup = true, enabled = false)
+        assertEquals(2L, archiveSourceFor(listOf(disabledArchive, primary, archive), primarySourceId = 1)?.id)
+        assertEquals(1L, archiveSourceFor(listOf(disabledArchive, primary), primarySourceId = 1)?.id)
+        assertEquals(1L, archiveSourceFor(listOf(disabledArchive, primary), primarySourceId = 99)?.id)
+        assertEquals(null, archiveSourceFor(emptyList(), primarySourceId = null))
     }
 }

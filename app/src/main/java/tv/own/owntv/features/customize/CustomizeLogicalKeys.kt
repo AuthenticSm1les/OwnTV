@@ -3,12 +3,30 @@ package tv.own.owntv.features.customize
 import tv.own.owntv.core.customize.ChannelKeyResolver
 import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.customize.SectionCustomizations
+import tv.own.owntv.core.database.entity.ChannelSourceEntity
+import tv.own.owntv.core.database.entity.LogicalChannelEntity
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.features.live.customizationKeys
 import tv.own.owntv.features.live.identityKey
 
 /** The full-split customization key for a logical channel row: `ch:<identityKey>`. */
 fun logicalCustomizeKey(row: LiveChannelRow): String = CustomizeKeys.logicalChannelKey(row.identityKey)
+
+/**
+ * The logical `ch:` key plus every legacy source/variant alias for a logical channel and its source
+ * rows. Core's logical customCategoryMemberKeys only returns `ch:` keys, so deleting a custom category
+ * still expands the aliases here to restore items moved out of provider folders by old keys.
+ */
+fun logicalChannelCustomizationKeys(
+    channel: LogicalChannelEntity,
+    sources: List<ChannelSourceEntity>,
+): Set<String> = buildSet {
+    add(CustomizeKeys.logicalChannel(channel))
+    sources.forEach { source ->
+        add(CustomizeKeys.source(source))
+        add(CustomizeKeys.channel(source))
+    }
+}
 
 /** Rename for a logical row: logical `ch:` first, then source variant/legacy fallbacks, else its DB name. */
 fun SectionCustomizations.logicalDisplayName(row: LiveChannelRow): String =

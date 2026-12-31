@@ -21,8 +21,13 @@ import tv.own.owntv.core.content.SearchReader
 import tv.own.owntv.core.home.HomeFeedReader
 import tv.own.owntv.core.live.GuideReader
 import tv.own.owntv.core.live.LiveEpgReader
-import tv.own.owntv.core.sports.RoomWatchData
-import tv.own.owntv.core.sports.WatchData
+import tv.own.owntv.core.database.dao.ChannelAssignmentDao
+import tv.own.owntv.core.database.dao.EpgDao
+import tv.own.owntv.core.database.dao.LogicalChannelDao
+import tv.own.owntv.core.database.dao.SourceDao
+import tv.own.owntv.core.epg.EpgSourceStore
+import tv.own.owntv.core.parser.XtreamClient
+import tv.own.owntv.core.stalker.StreamUrlResolver
 import tv.own.owntv.features.home.HomeViewModel
 import tv.own.owntv.features.live.LiveViewModel
 import tv.own.owntv.features.movies.MovieViewModel
@@ -64,8 +69,27 @@ val appModule = module {
     // has run out falls back to the provider's short-EPG, which is this reader's to fetch. One
     // instance, so the grid, the Live rows and the preview pane share its cache instead of each
     // asking the provider the same question.
-    singleOf(::LiveEpgReader)
-    singleOf(::GuideReader)
+    single {
+        LiveEpgReader(
+            epgDao = get<EpgDao>(),
+            epgSourceStore = get<EpgSourceStore>(),
+            sourceDao = get<SourceDao>(),
+            xtreamClient = get<XtreamClient>(),
+            streamUrlResolver = get<StreamUrlResolver>(),
+            logicalChannels = get<LogicalChannelDao>(),
+            channelAssignments = get<ChannelAssignmentDao>(),
+        )
+    }
+    single {
+        GuideReader(
+            epgDao = get<EpgDao>(),
+            epgSourceStore = get<EpgSourceStore>(),
+            sourceDao = get<SourceDao>(),
+            liveEpgReader = get<LiveEpgReader>(),
+            logicalChannels = get<LogicalChannelDao>(),
+            channelAssignments = get<ChannelAssignmentDao>(),
+        )
+    }
     // Logical full-split read model wired into Core's readers (App owns these Koin bindings).
     single {
         SearchReader(
@@ -93,21 +117,6 @@ val appModule = module {
             profileDao = get(),
             trendingDao = get(),
             guide = get(),
-            logicalRepo = get(),
-        )
-    }
-    // Core's DataModule still constructs RoomWatchData with a null logical repository. This app
-    // module is loaded after it, so override WatchData with the logical read model wired in: the
-    // one WatchData binding the App resolves, and WatchReader/SportOnChannels get it by type.
-    single<WatchData> {
-        RoomWatchData(
-            epgDao = get(),
-            channelDao = get(),
-            categoryDao = get(),
-            sourceDao = get(),
-            profileDao = get(),
-            customize = get(),
-            settings = get(),
             logicalRepo = get(),
         )
     }

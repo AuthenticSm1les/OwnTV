@@ -7,6 +7,8 @@ import org.junit.Test
 import tv.own.owntv.core.model.LiveChannelRef
 import tv.own.owntv.core.model.LiveSource
 import tv.own.owntv.core.sports.ChannelFacets
+import tv.own.owntv.core.sports.GuideSport
+import tv.own.owntv.core.sports.LogicalGuideSportItem
 import tv.own.owntv.core.sports.LogicalWatchList
 import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.WatchFilter
@@ -54,7 +56,8 @@ class SportsLogicalTest {
 
         assertEquals(302L, option.playbackSourceRowId())
         assertEquals(302L, option.playbackSourceRowId(sourceIds = setOf(7)))
-        assertEquals(301L, option.eligibleSource()?.sourceRowId)
+        // Core's eligibleSource() now also prefers the selected source.
+        assertEquals(302L, option.eligibleSource()?.sourceRowId)
         assertNull(option.playbackSourceRowId(sourceIds = setOf(99)))
     }
 
@@ -81,28 +84,38 @@ class SportsLogicalTest {
     }
 
     @Test
-    fun `reminder boundary uses logical channel id and selected source guide binding`() {
-        val selected = source(rowId = 302, sourceId = 7, providerName = "Arena Provider", epg = "arena.selected")
-        val option = option(selected = selected, sources = listOf(source(rowId = 301), selected))
-        val reminder = option.toReminderWatchOption()
+    fun `sport on channels card maps logical item and option display fields`() {
+        val selected = source(rowId = 302, sourceId = 7, name = "Arena Backup", providerName = "Arena Provider")
+        val first = option(selected = selected, sources = listOf(source(rowId = 301), selected))
+        val second = option(selected = null, sources = listOf(source(rowId = 303, sourceId = 9)), facets = ChannelFacets.of("Arena 2"))
+        val item = LogicalGuideSportItem(
+            sport = GuideSport.HANDBALL,
+            title = "THW Kiel – SC Magdeburg",
+            startMs = 1_000,
+            stopMs = 2_000,
+            channels = listOf(first, second),
+        )
 
-        assertEquals(44L, reminder.channel.id)
-        assertEquals(44L, reminder.channel.channelId)
-        assertEquals("arena.selected", reminder.channel.epgChannelId)
-        assertEquals(option.facets.name, reminder.facets.name)
-        assertEquals(option.facets.name, reminder.channel.name)
-        assertTrue(reminder.channel.id != selected.sourceRowId)
-        assertEquals(option.tier, reminder.tier)
-        assertEquals(option.guideTitle, reminder.guideTitle)
-    }
+        val card = item.onChannelsCard()
+        assertEquals(GuideSport.HANDBALL, card?.sport)
+        assertEquals("THW Kiel – SC Magdeburg", card?.title)
+        assertEquals(1_000L, card?.startMs)
+        assertEquals(2_000L, card?.stopMs)
+        assertEquals(first.channel, card?.channel?.channel)
+        assertEquals(listOf(first, second), card?.channels)
+        assertEquals(first.facets.name, first.sportChannelName())
+        assertEquals("https://logo/arena.png", first.sportChannelLogoUrl())
+        assertNull(item.copy(channels = emptyList()).onChannelsCard())
 
-    @Test
-    fun `reminder boundary falls back to logical guide binding when no source is selected`() {
-        val option = option(selected = null, sources = emptyList())
-        val reminder = option.toReminderWatchOption()
-        assertEquals(44L, reminder.channel.id)
-        assertEquals("arena", reminder.channel.epgChannelId)
-        assertEquals(ChannelFacets.of("Arena HD").name, reminder.facets.name)
+        val unnamed = option(
+            selected = source(rowId = 304, sourceId = 10),
+            facets = ChannelFacets.of(""),
+        )
+        assertEquals("Arena Sports", unnamed.sportChannelName())
+        val noLogo = option(selected = source(rowId = 305, sourceId = 11)).let { o ->
+            o.copy(channel = o.channel.copy(logoUrl = null), selectedSource = o.selectedSource?.copy(logoUrl = "https://source/logo.png"))
+        }
+        assertEquals("https://source/logo.png", noLogo.sportChannelLogoUrl())
     }
 
     @Test

@@ -317,6 +317,10 @@ fun BackupScreen(
                 ),
                 StageColors.Danger,
             )
+            is BackupViewModel.State.TooNew -> status(
+                stringResource(R.string.settings_backup_too_new, s.fileVersion, s.supportedVersion),
+                StageColors.Danger,
+            )
             else -> Unit
         }
     }

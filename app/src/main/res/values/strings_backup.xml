@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <!-- App-local fallback until Core owns this shared backup string for all modules/locales. -->
+    <string name="settings_backup_too_new">This backup was made by a newer version of OwnTV (file version <xliff:g id="file_version">%1$d</xliff:g>, this build supports up to <xliff:g id="supported_version">%2$d</xliff:g>). Update the app and try again.</string>
+</resources>

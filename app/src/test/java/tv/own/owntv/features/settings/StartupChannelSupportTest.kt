@@ -2,8 +2,10 @@ package tv.own.owntv.features.settings
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tv.own.owntv.core.launcher.LauncherDeepLink
 import tv.own.owntv.core.model.LiveChannelRef
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.LiveSource
@@ -11,15 +13,20 @@ import tv.own.owntv.core.settings.StartupChannelRef
 
 class StartupChannelSupportTest {
 
-    private fun row(channelId: Long = 88L, sourceId: Long = 7L, remoteId: String = "stream-42") = LiveChannelRow(
+    private fun row(
+        channelId: Long = 88L,
+        sourceId: Long = 7L,
+        remoteId: String = "stream-42",
+        sources: List<LiveSource>? = null,
+    ) = LiveChannelRow(
         channel = LiveChannelRef(
             channelId = channelId,
             identityKey = "n:news",
             name = "News HD",
             number = 4,
-            primarySourceId = sourceId,
+            primarySourceId = sourceId.takeIf { it > 0L },
         ),
-        sources = listOf(
+        sources = sources ?: listOf(
             LiveSource(
                 sourceRowId = 501,
                 channelId = channelId,
@@ -29,7 +36,7 @@ class StartupChannelSupportTest {
                 streamUrl = "http://x/501.ts",
             ),
         ),
-        selectedPreviewSource = LiveSource(
+        selectedPreviewSource = sources?.firstOrNull() ?: LiveSource(
             sourceRowId = 501,
             channelId = channelId,
             sourceId = sourceId,
@@ -40,28 +47,79 @@ class StartupChannelSupportTest {
     )
 
     @Test
-    fun `logical startup reference keeps legacy fields and stores the logical id in itemId`() {
+    fun `logical startup reference keeps legacy fields and stores logical identity outside itemId`() {
         val ref = row().toStartupChannelRef()!!
         assertEquals(7L, ref.sourceId)
         assertEquals("stream-42", ref.remoteId)
         assertEquals("News HD", ref.name)
-        assertEquals(88L, ref.itemId)
+        assertEquals(-1L, ref.itemId)
+        assertEquals(88L, ref.channelId)
+        assertEquals("n:news", ref.identityKey)
     }
 
     @Test
-    fun `startup reference matches logical row by logical id or legacy source fields`() {
+    fun `source-less logical startup reference is valid with sourceId zero`() {
+        val ref = row(sourceId = 0L, sources = emptyList()).toStartupChannelRef()!!
+        assertEquals(0L, ref.sourceId)
+        assertEquals(-1L, ref.itemId)
+        assertEquals(88L, ref.channelId)
+        assertEquals("n:news", ref.identityKey)
+        assertEquals(ref, StartupChannelRef.fromJson(ref.toJson().toString()))
+    }
+
+    @Test
+    fun `startup reference matches logical row by logical id then identity key then legacy fields`() {
         val row = row()
-        assertTrue(row.toStartupChannelRef()!!.matchesStartupRow(row))
+        val logical = row.toStartupChannelRef()!!
+        assertTrue(logical.matchesStartupRow(row))
+        // A mismatching logical id wins over otherwise matching legacy fields.
+        assertFalse(logical.copy(channelId = 99L).matchesStartupRow(row))
+        // Identity key is tried when no logical id is stored.
+        assertTrue(logical.copy(channelId = null).matchesStartupRow(row))
+        assertFalse(logical.copy(channelId = null, identityKey = "n:other").matchesStartupRow(row))
+        // Old references use the legacy source fields; sourceId 0 is not a source mismatch.
         val legacyRef = StartupChannelRef(sourceId = 7L, remoteId = "stream-42", name = "Old news", itemId = 999L)
         assertTrue(legacyRef.matchesStartupRow(row))
         val otherRef = StartupChannelRef(sourceId = 8L, remoteId = "stream-43", name = "Other", itemId = 99L)
         assertFalse(otherRef.matchesStartupRow(row))
+        val sourceLessLegacy = StartupChannelRef(sourceId = 0L, remoteId = null, name = "News HD", itemId = 999L)
+        assertTrue(sourceLessLegacy.matchesStartupRow(row))
     }
 
     @Test
-    fun `startup reference serialization keeps logical itemId`() {
+    fun `startup reference serialization keeps logical identity and legacy fields`() {
         val ref = row().toStartupChannelRef()!!
         val restored = StartupChannelRef.fromJson(ref.toJson().toString())
         assertEquals(ref, restored)
+    }
+
+    @Test
+    fun `logical startup deep link uses logical id from channelId or resolved identity key`() {
+        val ref = row().toStartupChannelRef()!!
+        assertEquals(LauncherDeepLink.Live(itemId = 88L), ref.toLogicalDeepLink())
+        val identityOnly = ref.copy(channelId = null)
+        assertEquals(LauncherDeepLink.Live(itemId = 88L), identityOnly.toLogicalDeepLink(identityChannelId = 88L))
+        assertNull(identityOnly.toLogicalDeepLink(identityChannelId = null))
+    }
+
+    @Test
+    fun `legacy startup reference maps to source based logical link and legacy fallback order`() {
+        val legacy = StartupChannelRef(sourceId = 7L, remoteId = "stream-42", name = "News HD", itemId = 501L)
+        assertEquals(
+            LauncherDeepLink.Live(sourceId = 7L, remoteId = "stream-42", name = "News HD"),
+            legacy.toLogicalDeepLink(),
+        )
+        assertEquals(
+            listOf(
+                LauncherDeepLink.Live(sourceId = 7L, remoteId = "stream-42"),
+                LauncherDeepLink.Live(sourceId = 7L, name = "News HD"),
+                LauncherDeepLink.Live(sourceId = 7L, itemId = 501L),
+            ),
+            legacy.legacyDeepLinks(),
+        )
+        val itemOnly = StartupChannelRef(sourceId = 0L, remoteId = null, name = "News HD", itemId = 501L)
+        assertNull(itemOnly.toLogicalDeepLink())
+        assertEquals(listOf(LauncherDeepLink.Live(itemId = 501L)), itemOnly.legacyDeepLinks())
+        assertTrue(itemOnly.legacyDeepLinks().isNotEmpty())
     }
 }

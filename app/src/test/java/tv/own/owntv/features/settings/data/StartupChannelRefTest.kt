@@ -12,7 +12,23 @@ class StartupChannelRefTest {
             sourceId = 7L,
             remoteId = "stream-42",
             name = "News HD",
-            itemId = 99L,
+            itemId = -1L,
+            channelId = 99L,
+            identityKey = "n:news",
+        )
+
+        assertEquals(original, StartupChannelRef.fromJson(original.toJson().toString()))
+    }
+
+    @Test
+    fun `source-less logical channel reference survives settings serialization`() {
+        val original = StartupChannelRef(
+            sourceId = 0L,
+            remoteId = null,
+            name = "News HD",
+            itemId = -1L,
+            channelId = 99L,
+            identityKey = "n:news",
         )
 
         assertEquals(original, StartupChannelRef.fromJson(original.toJson().toString()))

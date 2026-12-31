@@ -363,18 +363,13 @@ class CustomizeViewModel(
             // origins those items left when they were moved here. LIVE membership stores logical
             // channel ids, so resolve them to `ch:` + source variant/legacy keys.
             val formerMemberKeys = if (type == MediaType.LIVE) {
-                val memberIds = customCategoryDao.itemIds(pid, MediaType.LIVE, row.key)
+                // Core's logical customCategoryMemberKeys only returns `ch:` keys, not the legacy
+                // source/variant aliases stored for moved-out origins; expand the logical ids here.
+                val memberIds = logicalChannelDao.customCategoryMemberIds(pid, row.key)
                 memberIds.chunked(500).flatMap { logicalChannelDao.findByIds(it) }
-                    .flatMap { ch ->
-                        buildList {
-                            add(CustomizeKeys.logicalChannel(ch))
-                            channelAssignmentDao.sourcesForChannel(ch.id).forEach { src ->
-                                add(CustomizeKeys.source(src))
-                                add(CustomizeKeys.channel(src))
-                            }
-                        }
+                    .flatMapTo(HashSet()) { ch ->
+                        logicalChannelCustomizationKeys(ch, channelAssignmentDao.sourcesForChannel(ch.id))
                     }
-                    .toSet()
             } else {
                 customCategoryDao.stableItemKeys(pid, row.key).toSet()
             }

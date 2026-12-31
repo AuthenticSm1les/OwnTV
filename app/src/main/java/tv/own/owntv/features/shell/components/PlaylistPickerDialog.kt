@@ -44,14 +44,14 @@ fun StagePlaylistMenu(
     onResync: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val logicalChannelDao = org.koin.compose.koinInject<tv.own.owntv.core.database.dao.LogicalChannelDao>()
+    val logicalChannels = org.koin.compose.koinInject<tv.own.owntv.core.live.LogicalChannelRepository>()
     val movieDao = org.koin.compose.koinInject<tv.own.owntv.core.database.dao.MovieDao>()
     val seriesDao = org.koin.compose.koinInject<tv.own.owntv.core.database.dao.SeriesDao>()
     val (servers, lists) = remember(playlists) { playlists.partition { it.type == tv.own.owntv.core.model.SourceType.JELLYFIN } }
     val marks = remember(playlists) { tv.own.owntv.ui.stage.PlaylistMark.forSources(playlists) }
     val counts by androidx.compose.runtime.produceState(emptyMap<Long, Int>(), lists) {
         // Count logical channels present in each playlist (merged duplicate source rows count once).
-        value = lists.associate { it.id to runCatching { distinctLogicalChannelCount(logicalChannelDao.channelIdsForSource(it.id)) }.getOrDefault(0) }
+        value = lists.associate { it.id to runCatching { logicalChannels.countForSource(it.id) }.getOrDefault(0) }
     }
     // A media server has no channels; what it holds is films and series.
     val libraryCounts by androidx.compose.runtime.produceState(emptyMap<Long, Pair<Int, Int>>(), servers) {
@@ -151,6 +151,3 @@ fun StagePlaylistMenu(
         }
     }
 }
-
-/** Counts distinct logical channel ids in a playlist (legacy per-source rows can repeat one channel). */
-internal fun distinctLogicalChannelCount(channelIds: List<Long>): Int = channelIds.toSet().size

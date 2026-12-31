@@ -7,6 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.customize.SectionCustomizations
+import tv.own.owntv.core.database.entity.ChannelSourceEntity
+import tv.own.owntv.core.database.entity.LogicalChannelEntity
 import tv.own.owntv.core.model.LiveChannelRef
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.LiveSource
@@ -76,5 +78,24 @@ class CustomizeLogicalKeysTest {
         val ordered = orderLogicalByManualPositions(rows, mapOf(3L to 0, 1L to 2)) { it }
         assertEquals(listOf(3L, 2L, 1L, 4L), ordered)
         assertEquals(rows, orderLogicalByManualPositions(rows, emptyMap()) { it })
+    }
+
+    @Test
+    fun `logical channel deletion keys include ch key and source variant and legacy aliases`() {
+        val channel = LogicalChannelEntity(id = 88, identityKey = "n:news", identityBase = "n:news", name = "News")
+        val sources = listOf(
+            ChannelSourceEntity(
+                id = 601, channelId = 88, sourceId = 5, name = "News HD",
+                remoteId = "r601", streamUrl = "http://x/601.ts",
+            ),
+            ChannelSourceEntity(
+                id = 602, channelId = 88, sourceId = 6, name = "News Alt",
+                remoteId = null, streamUrl = "http://x/602.ts",
+            ),
+        )
+        assertEquals(
+            setOf("ch:n:news", "5:r601", "v:5:r601", "6:News Alt", "v:6:News Alt"),
+            logicalChannelCustomizationKeys(channel, sources),
+        )
     }
 }

@@ -57,6 +57,7 @@ import tv.own.owntv.core.recording.RecordingSchedule
 import tv.own.owntv.core.customize.SectionCustomizations
 import tv.own.owntv.core.customize.sealsItemIn
 import tv.own.owntv.core.categorylock.lockAwareCatchupCount
+import tv.own.owntv.core.categorylock.whileSealedCategories
 import tv.own.owntv.core.categorylock.lockAwareCountsByContexts
 import tv.own.owntv.core.categorylock.visibleOnceRead
 import tv.own.owntv.core.customize.CategoryMove
@@ -104,7 +105,6 @@ import tv.own.owntv.core.live.CatchupContinue
 import tv.own.owntv.core.live.ChannelSourceReader
 import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.live.LiveSourceResolver
-import tv.own.owntv.core.live.toChannelSourceEntity
 import tv.own.owntv.core.model.LiveChannelRef
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.LiveSource
@@ -112,6 +112,7 @@ import tv.own.owntv.core.model.LiveSourcePreferences
 import tv.own.owntv.core.model.ResolvedLiveSource
 import tv.own.owntv.core.model.TunePlan
 import tv.own.owntv.core.model.TuneRequest
+import tv.own.owntv.core.model.toLegacyChannel
 import tv.own.owntv.core.sync.ChannelAssignmentCoordinator
 import tv.own.owntv.player.LiveTunePlanner
 
@@ -1308,6 +1309,9 @@ class LiveViewModel(
                     tv.own.owntv.player.LiveStreamQuirks.isSingleSession(channel.streamUrl),
                 )
             },
+            rememberGood = { channelId, sourceRowId, _, _ ->
+                channelAssignment.rememberGoodSource(channelId, sourceRowId)
+            },
         ),
     )
 
@@ -1356,15 +1360,11 @@ class LiveViewModel(
             // Same planner and inputs as the full-screen tune, so the source previewing is the source
             // promoted; an explicit source ("Use now") still wins.
             val plan = planLive(channel, requestedSourceRowId = requestedSourceRowId)
-            val chosen = plan.chosen ?: return@launch
             if (_paneChannel.value?.id != channel.id) return@launch
-            val sources = channel.sources.ifEmpty { withContext(Dispatchers.IO) { logicalChannels.sources(channel.id) } }
-            // Core has no logical preview overload yet; narrow to the chosen source at this boundary.
-            val adapter = channel.playbackAdapter(chosen, sources.firstOrNull { it.sourceRowId == chosen.sourceRowId })
-            _playingSourceRowId.value = chosen.sourceRowId
+            _playingSourceRowId.value = previewSourceRowId(plan)
             // Core keeps the preview off a promoted full-screen stream, re-mutes on a re-focus instead of
             // reloading, mints a Stalker link, and holds back on a one-session panel while mpv plays.
-            live.preview(adapter, muted = !livePreviewAudio.value)
+            live.preview(channel.channel, plan, muted = !livePreviewAudio.value)
         }
     }
 
@@ -1437,19 +1437,12 @@ class LiveViewModel(
 
     /** Plan a logical channel for a Multiview tile (the planner picks the source row). */
     suspend fun planTile(channel: LiveChannelRow): TunePlan {
-        val all = LinkedHashSet<Long>().apply {
-            channel.primaryCategoryId?.let(::add)
-            addAll(channel.categories)
-        }
-        tileCategories[channel.id] = all
+        tileCategories[channel.id] = channel.categories
         return planLive(channel)
     }
 
     /** All logical categories remembered for a Multiview tile, for sealed-playback checks. */
     fun categoriesOf(channelId: Long): Set<Long> = tileCategories[channelId].orEmpty()
-
-    /** Primary category remembered for a Multiview tile (legacy single-category guard seam). */
-    fun categoryOf(channelId: Long): Long? = tileCategories[channelId]?.firstOrNull()
 
     // The ordered channel list the player zaps within (CH+/CH-, D-pad up/down) and shows in the
     // left-hand overlay. This is playback CONTEXT: the Favorites/History/All/folder/custom rail that
@@ -1617,9 +1610,8 @@ class LiveViewModel(
     init {
         // The previewed channel's category was just locked: its picture and its info pane go.
         viewModelScope.launch {
-            combine(_previewChannel, sealedCategoryIds) { row, sealed ->
-                row?.takeIf { r -> r.hasSealedCategory(sealed) }
-            }.filterNotNull().collect { if (_previewChannel.value?.id == it.id) stopPreview() }
+            _previewChannel.whileSealedCategories(sealedCategoryIds) { it.categories }
+                .collect { if (_previewChannel.value?.id == it.id) stopPreview() }
         }
         viewModelScope.launch {
             livePreviewAudio.collect { on ->
@@ -1929,15 +1921,12 @@ class LiveViewModel(
     }
 
     private suspend fun playExternalResolved(channel: LiveChannelRow, chosen: ResolvedLiveSource) {
-        val sources = channel.sources.ifEmpty { logicalChannels.sources(channel.id) }
-        val liveSource = sources.firstOrNull { it.sourceRowId == chosen.sourceRowId }
-        val adapter = channel.playbackAdapter(chosen, liveSource)
         val playlist = getSource(chosen.sourceId)
         externalPlayerLauncher.launch(
             url = chosen.url,
             title = channel.name,
             userAgent = playlist?.userAgent,
-            httpHeaders = SourceOverrides.headersWithReferer(adapter.httpHeaders, playlist),
+            httpHeaders = SourceOverrides.headersWithReferer(chosen.httpHeaders, playlist),
         )
         recordLiveHistory(channel, immediate = true)
     }
@@ -1990,7 +1979,12 @@ class LiveViewModel(
         sourceById[sourceId] ?: sourceDao.getById(sourceId)
 
     private val tunePlanner = LiveTunePlanner(
-        resolver = { source -> liveSourceResolver.resolve(source.channelId, source) },
+        resolver = { source ->
+            liveSourceResolver.resolve(source.channelId, source)?.copy(
+                remoteId = source.remoteId,
+                rawUrl = source.streamUrl,
+            )
+        },
     )
 
     private suspend fun planLive(
@@ -2015,19 +2009,26 @@ class LiveViewModel(
     private suspend fun logicalEntity(channel: LiveChannelRow): LogicalChannelEntity? =
         withContext(Dispatchers.IO) { logicalChannelDao.getById(channel.id) }
 
-    private suspend fun sourceEntities(channel: LiveChannelRow): List<tv.own.owntv.core.database.entity.ChannelSourceEntity> =
-        channel.sources.ifEmpty { withContext(Dispatchers.IO) { logicalChannels.sources(channel.id) } }
-            .map { it.toChannelSourceEntity() }
+    /**
+     * Minimal source-row adapter for the Core seams that still take a ChannelEntity (timeshift,
+     * catch-up pin key, promotion): Core's own toLegacyChannel with the concrete source row id.
+     * Remove once Core has logical overloads for LiveTimeshift/expectPromotion/catchupPinKey.
+     */
+    private fun LiveChannelRow.legacySourceRow(
+        resolved: ResolvedLiveSource? = null,
+        source: LiveSource? = primarySource,
+        sourceRowId: Long = resolved?.sourceRowId ?: source?.sourceRowId ?: channel.channelId,
+    ): ChannelEntity = channel.toLegacyChannel(source = source, resolved = resolved).copy(
+        id = sourceRowId,
+        catchup = catchup,
+        catchupDays = catchupDays,
+    )
 
-    private suspend fun logicalNowNext(channel: LiveChannelRow): EpgNowNext? {
-        val entity = logicalEntity(channel) ?: return null
-        return epgReader.nowNext(entity, sourceEntities(channel), custom.value, epgOffset.value)
-    }
+    private suspend fun logicalNowNext(channel: LiveChannelRow): EpgNowNext? =
+        epgReader.nowNext(channel.id, custom.value, epgOffset.value)
 
-    private suspend fun logicalNowNextAt(channel: LiveChannelRow, atMs: Long): EpgNowNext? {
-        val entity = logicalEntity(channel) ?: return null
-        return epgReader.nowNextAt(entity, sourceEntities(channel), atMs, custom.value, epgOffset.value)
-    }
+    private suspend fun logicalNowNextAt(channel: LiveChannelRow, atMs: Long): EpgNowNext? =
+        epgReader.nowNextAt(channel.id, atMs, custom.value, epgOffset.value)
 
     private suspend fun isRowAllowed(pid: Long, channel: LiveChannelRow): Boolean {
         if (channel.categories.any { customize.sealsCategory(pid, it) }) return false
@@ -2062,8 +2063,10 @@ class LiveViewModel(
         if (chosen == null) {
             activeLogicalTuneChannelId = channel.id
             activeTuneRow = null
+            playingAdapter = null
+            _playingSourceRowId.value = null
             logicalTuneWantsCatchup = preferCatchUp || catchupStartMs != null
-            // Reports PlanExhausted through logicalEvents (and says catch-up is unavailable when it was).
+            // Reports PlanExhausted through logicalEvents and stops any previous playback.
             live.tune(tuneRef, plan)
             return false
         }
@@ -2080,7 +2083,7 @@ class LiveViewModel(
         _catchupActive.value = false // tuning live ends any archive playback the HUD was showing
         if (changed) _playingSourceRowId.value = null // SourceStarted for the new source sets it
         // Timeshift still speaks the source-row adapter; narrow the chosen source there only.
-        playingAdapter = channel.playbackAdapter(chosen, liveSource)
+        playingAdapter = channel.legacySourceRow(chosen, liveSource)
         // The source the preview last asked ExoPlayer for is the chosen source of the same plan, so
         // promotion/open uses the same source-row identity instead of a mismatched primary source.
         live.expectPromotion(playingAdapter!!)
@@ -2197,10 +2200,8 @@ class LiveViewModel(
 
     /** Recent (already-aired) programmes for a catch-up channel, newest first — drives the Live TV
      *  catch-up picker. Bounded to the EPG we retain (≈ 2 days) and the channel's archive window. */
-    suspend fun catchupProgrammes(ch: LiveChannelRow): List<tv.own.owntv.core.database.entity.EpgProgrammeEntity> {
-        val entity = logicalEntity(ch) ?: return emptyList()
-        return epgReader.catchupProgrammes(entity, sourceEntities(ch), custom.value, epgOffset.value, ctx.value.sourceIds)
-    }
+    suspend fun catchupProgrammes(ch: LiveChannelRow): List<tv.own.owntv.core.database.entity.EpgProgrammeEntity> =
+        epgReader.catchupProgrammes(ch.id, custom.value, epgOffset.value, ctx.value.sourceIds)
 
     /** Full description for a programme picked in the catch-up dialog. The list query drops it to stay
      *  under the CursorWindow limit, so the detail popup fetches it on demand (same as the Guide). */
@@ -2215,6 +2216,11 @@ class LiveViewModel(
     private val _catchupActive = MutableStateFlow(false)
     val catchupActive: StateFlow<Boolean> = _catchupActive.asStateFlow()
 
+    /** The archive programme on screen, for [continueAfterCatchup] to find the one after it. Null
+     *  whenever the picture is not a fixed catch-up programme. */
+    private var playingCatchupProgramme: tv.own.owntv.core.database.entity.EpgProgrammeEntity? = null
+
+
     /** The archive programme is no longer what the player shows: its flag would otherwise offer the old
      *  channel's Archive over the next film. */
     private fun endCatchup() {
@@ -2228,7 +2234,9 @@ class LiveViewModel(
         val source = sources.firstOrNull { it.enabled && it.catchup && it.drmConfig != null }
             ?: sources.firstOrNull { it.enabled && it.catchup }
             ?: ch.primarySource
-        val entity = logicalEntity(ch) ?: return catchupPlayback.playerFor(ch.toLegacyChannelEntity())
+        val entity = logicalEntity(ch) ?: return settings.catchupPlayer.first().let { mode ->
+            if (source?.drmConfig != null) SettingsRepository.CatchupPlayer.INTERNAL else mode
+        }
         return catchupPlayback.playerFor(entity, source)
     }
 
@@ -2245,18 +2253,20 @@ class LiveViewModel(
 
     init {
         // Logical tune progress is event-driven: the Sources marker follows the source that actually
-        // opened (not the planned one), and the planner's last-good memory is written only on success.
+        // opened (not the planned one). Last-good source memory is written by Core's Host callback.
         viewModelScope.launch {
             live.logicalEvents.collect { event ->
                 when (event) {
                     is tv.own.owntv.player.LiveTuneController.LogicalEvent.SourceStarted -> {
                         if (event.channelId == activeLogicalTuneChannelId) {
                             _playingSourceRowId.value = event.sourceRowId
-                            activeTuneRow?.sources
-                                ?.firstOrNull { it.sourceRowId == event.sourceRowId }
-                                ?.let { source -> activeTuneRow?.let { row -> playingAdapter = row.toSourceAdapter(source) } }
+                            val active = live.activeLogicalSource.value
+                                ?.takeIf { it.channel.channelId == event.channelId && it.source.sourceRowId == event.sourceRowId }
+                            activeTuneRow?.let { row ->
+                                val source = row.sources.firstOrNull { it.sourceRowId == event.sourceRowId }
+                                playingAdapter = row.legacySourceRow(active?.source, source, event.sourceRowId)
+                            }
                         }
-                        runCatching { channelAssignment.rememberGoodSource(event.channelId, event.sourceRowId) }
                     }
                     is tv.own.owntv.player.LiveTuneController.LogicalEvent.SourceFailed -> {
                         if (event.channelId == activeLogicalTuneChannelId) {
@@ -2276,10 +2286,41 @@ class LiveViewModel(
                         if (event.channelId == activeLogicalTuneChannelId) {
                             _playingSourceRowId.value = null
                             playingAdapter = null
+                            activeTuneRow = null
+                            activeLogicalTuneChannelId = null
                             if (logicalTuneWantsCatchup) _catchupUnavailable.tryEmit(Unit)
+                            logicalTuneWantsCatchup = false
                         }
                         Log.w(TAG, "live plan exhausted channel=${event.channelId}: ${event.reason}")
                     }
+                }
+            }
+        }
+        // Keep the Sources marker and the legacy timeshift adapter on Core's active logical source
+        // (preview or full-screen tune); archived/timeshift playback keeps its own chosen source.
+        viewModelScope.launch {
+            live.activeLogicalSource.collect { active ->
+                if (active == null) {
+                    if (!_catchupActive.value && playingCatchupProgramme == null && timeshift.offsetSec.value == null &&
+                        (activeLogicalTuneChannelId == null || activeLogicalTuneChannelId == _paneChannel.value?.id)
+                    ) {
+                        _playingSourceRowId.value = null
+                        playingAdapter = null
+                    }
+                    return@collect
+                }
+                val channelId = active.channel.channelId
+                val isTune = channelId == activeLogicalTuneChannelId
+                val isPane = channelId == _paneChannel.value?.id
+                if (!isTune && !isPane) return@collect
+                if (activeLogicalTuneChannelId != null && !isTune) return@collect
+                _playingSourceRowId.value = active.source.sourceRowId
+                val row = (if (isTune) activeTuneRow else null)?.takeIf { it.id == channelId }
+                    ?: _paneChannel.value?.takeIf { it.id == channelId }
+                    ?: _previewChannel.value?.takeIf { it.id == channelId }
+                if (row != null) {
+                    val source = row.sources.firstOrNull { it.sourceRowId == active.source.sourceRowId }
+                    playingAdapter = row.legacySourceRow(active.source, source)
                 }
             }
         }
@@ -2310,10 +2351,6 @@ class LiveViewModel(
             }
         }
     }
-
-    /** The archive programme on screen, for [continueAfterCatchup] to find the one after it. Null
-     *  whenever the picture is not a fixed catch-up programme. */
-    private var playingCatchupProgramme: tv.own.owntv.core.database.entity.EpgProgrammeEntity? = null
 
     /**
      * Whether the guide holds any programme for [ch], through a manual match or its own guide id, in
@@ -2367,7 +2404,7 @@ class LiveViewModel(
             clearTimeshift()                 // a fixed programme replaces any live rewind in progress
             _catchupActive.value = true      // HUD: VOD engine toggle, not the live compatibility toggle
             playingCatchupProgramme = programme // …and the anchor auto-play continues from
-            val adapter = ch.playbackAdapter(chosen, liveSource)
+            val adapter = ch.legacySourceRow(chosen, liveSource)
             playingAdapter = adapter
             _playingSourceRowId.value = chosen.sourceRowId
             releaseForArchive() // catch-up is a VOD-style archive on mpv, not the live ExoPlayer channel
@@ -2409,8 +2446,7 @@ class LiveViewModel(
         val ch = _previewChannel.value ?: return
         val ended = playingCatchupProgramme ?: return
         viewModelScope.launch {
-            val entity = logicalEntity(ch) ?: return@launch
-            val next = epgReader.programmeAfter(entity, sourceEntities(ch), ended.stopMs, custom.value, epgOffset.value, ctx.value.sourceIds)
+            val next = epgReader.programmeAfter(ch.id, ended.stopMs, custom.value, epgOffset.value, ctx.value.sourceIds)
             when (CatchupContinue.decide(next?.startMs, next?.stopMs, System.currentTimeMillis())) {
                 is CatchupContinue.Next.Programme -> next?.let { playCatchupProgramme(ch, it) }
                 CatchupContinue.Next.Live -> {
@@ -2447,7 +2483,7 @@ class LiveViewModel(
 
     private fun adapterFor(row: LiveChannelRow): tv.own.owntv.core.database.entity.ChannelSourceEntity {
         val playing = playingAdapter
-        return if (playing != null && playing.channelId == row.id) playing else row.toLegacyChannelEntity()
+        return if (playing != null && playing.channelId == row.id) playing else row.legacySourceRow()
     }
 
     private fun headersFor(row: LiveChannelRow, source: LiveSource): String? =
@@ -2516,8 +2552,9 @@ class LiveViewModel(
     suspend fun currentProgrammeStart(): tv.own.owntv.core.live.CatchupProgrammeStart? {
         val ch = _previewChannel.value ?: return null
         val entity = logicalEntity(ch) ?: return null
+        val sources = withContext(Dispatchers.IO) { logicalChannels.sourceEntities(ch.id) }
         return tv.own.owntv.core.live.CatchupProgrammeStart.lookUp(
-            epgReader, entity, sourceEntities(ch), custom.value, epgOffset.value, catchupWindowOf(ch),
+            epgReader, entity, sources, custom.value, epgOffset.value, catchupWindowOf(ch),
         )
     }
 
@@ -2600,7 +2637,7 @@ class LiveViewModel(
         // localized context, so an in-session locale switch updates an already-visible subtitle.
         tuned(row)
         clearLiveOnExo() // archive plays as a VOD-style mpv stream, not the live ExoPlayer channel
-        val adapter = row.playbackAdapter(chosen, archiveSource)
+        val adapter = row.legacySourceRow(chosen, archiveSource)
         playingAdapter = adapter
         _playingSourceRowId.value = chosen.sourceRowId
         player.play(
@@ -2648,14 +2685,7 @@ class LiveViewModel(
     suspend fun nowPlayingFor(channels: List<LiveChannelRow>): Map<Long, tv.own.owntv.core.parser.XtEpgEntry> {
         if (channels.isEmpty()) return emptyMap()
         return withContext(Dispatchers.IO) {
-            val ids = channels.map { it.id }.distinct()
-            val entities = logicalChannelDao.findByIds(ids).associateBy { it.id }
-            val ordered = channels.mapNotNull { entities[it.id] }
-            if (ordered.isEmpty()) return@withContext emptyMap()
-            val sourcesByChannel = channels.associate { row ->
-                row.id to row.sources.ifEmpty { logicalChannels.sources(row.id) }.map { it.toChannelSourceEntity() }
-            }
-            epgReader.nowProgrammesFor(ordered, sourcesByChannel, custom.value, epgOffset.value)
+            epgReader.nowProgrammesFor(channels.map { it.id }.distinct(), custom.value, epgOffset.value)
         }
     }
 

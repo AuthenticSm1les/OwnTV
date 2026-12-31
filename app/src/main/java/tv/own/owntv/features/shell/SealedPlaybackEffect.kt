@@ -8,13 +8,28 @@ import org.koin.compose.koinInject
 import tv.own.owntv.core.categorylock.PlayingCategories
 import tv.own.owntv.core.categorylock.PlayingFileCategory
 import tv.own.owntv.core.categorylock.SealedPlaybackGuard
-import tv.own.owntv.core.categorylock.sealedTileIndices
+import tv.own.owntv.core.categorylock.sealedTileIndicesMulti
 import tv.own.owntv.features.live.LiveViewModel
 import tv.own.owntv.features.live.primaryCategoryId
 import tv.own.owntv.features.movies.MovieViewModel
 import tv.own.owntv.features.series.SeriesViewModel
 import tv.own.owntv.player.MultiviewGrid
+import tv.own.owntv.player.MultiviewTile
 import tv.own.owntv.player.OwnTVPlayer
+
+/**
+ * Per-tile category sets for the sealed-playback guard: logical tiles use the full remembered set
+ * (falling back to the legacy source category), legacy tiles use their single source category.
+ */
+internal fun tileCategorySets(
+    tiles: List<MultiviewTile>,
+    categoriesOf: (Long) -> Set<Long>,
+): List<Set<Long>> = tiles.map { tile ->
+    val logicalId = tile.channelRef?.channelId
+    val logical = logicalId?.let(categoriesOf).orEmpty()
+    if (logicalId != null) logical.ifEmpty { setOfNotNull(tile.channel?.categoryId) }
+    else setOfNotNull(tile.channel?.categoryId)
+}
 
 /**
  * Gives [shellVm] the shell's [SealedPlaybackGuard] while the shell is up. A sealed Live channel leaves
@@ -41,21 +56,19 @@ internal fun SealedPlaybackEffect(
         shellVm.sealedPlayback = SealedPlaybackGuard(
             playing = {
                 val vod = movieVm.playingCategoryId() ?: seriesVm.playingCategoryId() ?: files.categoryOf(player.currentMediaUrl)
+                val preview = liveVm.previewRow.value
+                val tileSets = tileCategorySets(grid()?.tiles.orEmpty()) { liveVm.categoriesOf(it) }
                 PlayingCategories(
-                    // Core's PlayingCategories still carries one category per surface; report the
-                    // primary category here until Core accepts the full category set (see notes).
-                    live = liveVm.previewRow.value?.let { row ->
-                        row.categories.firstOrNull { it == row.primaryCategoryId } ?: row.categories.firstOrNull()
-                    },
+                    live = preview?.primaryCategoryId,
+                    liveCategories = preview?.categories.orEmpty(),
                     liveInPlayer = inPlayer() && (liveVm.liveOnExo.value || (player.isLiveContent && player.currentMediaUrl != null)),
                     vod = vod,
                     liveArchive = vod == null && inPlayer() && !player.isLiveContent &&
                         (liveVm.catchupActive.value || liveVm.timeshiftOffsetSec.value != null),
-                    tiles = grid()?.tiles?.map { tile ->
-                        tile.channelRef?.channelId?.let { id ->
-                            liveVm.categoriesOf(id).firstOrNull() ?: liveVm.categoryOf(id)
-                        } ?: tile.channel?.categoryId
-                    }.orEmpty(),
+                    tiles = emptyList(),
+                    tileCategories = tileSets.mapIndexedNotNull { index, categories ->
+                        categories.takeIf { it.isNotEmpty() }?.let { index to it }
+                    }.toMap(),
                 )
             },
             stopLive = { shown, archive ->
@@ -70,16 +83,8 @@ internal fun SealedPlaybackEffect(
             },
             stopTiles = { sealed ->
                 grid()?.let { state ->
-                    sealedTileIndices(
-                        state.tiles.map { tile ->
-                            tile.channelRef?.channelId?.let { id ->
-                                liveVm.categoriesOf(id).firstOrNull { it in sealed }
-                                    ?: liveVm.categoriesOf(id).firstOrNull()
-                                    ?: liveVm.categoryOf(id)
-                            } ?: tile.channel?.categoryId
-                        },
-                        sealed,
-                    ).forEach(state::clear)
+                    val current = tileCategorySets(state.tiles) { liveVm.categoriesOf(it) }
+                    sealedTileIndicesMulti(current, sealed).forEach(state::clear)
                 }
             },
         )
