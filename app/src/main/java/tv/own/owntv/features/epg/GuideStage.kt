@@ -60,12 +60,16 @@ import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
-import tv.own.owntv.core.epg.displayLogoUrl
 import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.features.home.durationText
 import tv.own.owntv.features.live.LivePlate
+import tv.own.owntv.features.live.catchup
+import tv.own.owntv.features.live.displayLogoUrl
+import tv.own.owntv.features.live.id
+import tv.own.owntv.features.live.name
+import tv.own.owntv.features.live.number
 import tv.own.owntv.ui.components.ChannelLogoTile
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVPopup
@@ -107,9 +111,47 @@ private const val Tabular = "tnum"
  */
 @Composable
 internal fun GuideVideo(
-    channel: ChannelEntity?,
+    channel: LiveChannelRow?,
     channelLine: String?,
     nowTitle: String?,
+    previewEngine: tv.own.owntv.player.LivePreviewEngine,
+    showVideo: Boolean,
+    modifier: Modifier = Modifier,
+) = GuideVideo(
+    logoUrl = channel?.displayLogoUrl,
+    channelLine = channelLine,
+    nowTitle = nowTitle,
+    hasChannel = channel != null,
+    previewEngine = previewEngine,
+    showVideo = showVideo,
+    modifier = modifier,
+)
+
+/** Sports' match page still holds source-row WatchOption channels; draws the same video from fields. */
+@Composable
+internal fun GuideVideo(
+    logoUrl: String?,
+    channelLine: String?,
+    nowTitle: String?,
+    previewEngine: tv.own.owntv.player.LivePreviewEngine,
+    showVideo: Boolean,
+    modifier: Modifier = Modifier,
+) = GuideVideo(
+    logoUrl = logoUrl,
+    channelLine = channelLine,
+    nowTitle = nowTitle,
+    hasChannel = logoUrl != null || channelLine != null,
+    previewEngine = previewEngine,
+    showVideo = showVideo,
+    modifier = modifier,
+)
+
+@Composable
+private fun GuideVideo(
+    logoUrl: String?,
+    channelLine: String?,
+    nowTitle: String?,
+    hasChannel: Boolean,
     previewEngine: tv.own.owntv.player.LivePreviewEngine,
     showVideo: Boolean,
     modifier: Modifier = Modifier,
@@ -127,8 +169,8 @@ internal fun GuideVideo(
             .background(Color.Black),
         contentAlignment = Alignment.Center,
     ) {
-        if (channel != null) {
-            ChannelLogoTile(logoUrl = channel.displayLogoUrl, modifier = Modifier.size(200.mpx), fill = Color.Transparent) {
+        if (hasChannel) {
+            ChannelLogoTile(logoUrl = logoUrl, modifier = Modifier.size(200.mpx), fill = Color.Transparent) {
                 OwnTVIcon(OwnTVIcon.LIVE_TV, tint = StageColors.Dim, modifier = Modifier.size(48.mpx))
             }
         }
@@ -136,7 +178,7 @@ internal fun GuideVideo(
         if (showVideo && previewState == tv.own.owntv.player.LivePreviewEngine.State.LOADING) OwnTVSpinner(sizeDp = 24)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.58f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))))
         Box(Modifier.fillMaxSize().drawBehind { drawInnerRing(Color.White.copy(alpha = 0.08f), 1.mpx.toPx(), r.toPx()) })
-        if (channel != null) {
+        if (hasChannel) {
             Box(Modifier.align(Alignment.TopStart).padding(start = 20.mpx, top = 18.mpx)) { StageLiveBadge(stringResource(R.string.player_live)) }
             Text(
                 buildAnnotatedString {
@@ -263,7 +305,7 @@ internal fun GuideRuler(
  * the channel lists). The row the focus is in has its number, name and mark in accent.
  */
 @Composable
-internal fun GuideChannelLabel(channel: ChannelEntity, name: String, dot: Color?, selected: Boolean, numberWidth: Dp, showNumber: Boolean, modifier: Modifier = Modifier) {
+internal fun GuideChannelLabel(channel: LiveChannelRow, name: String, dot: Color?, selected: Boolean, numberWidth: Dp, showNumber: Boolean, modifier: Modifier = Modifier) {
     val a = stageAccent
     Row(
         modifier.padding(start = 8.mpx),
@@ -345,7 +387,7 @@ internal class GuideProgrammeActions(
 @Composable
 internal fun guideProgrammeActions(
     vm: EpgViewModel,
-    ch: ChannelEntity,
+    ch: LiveChannelRow,
     p: EpgProgrammeEntity,
     now: Long,
     onWatch: () -> Unit,
@@ -563,7 +605,7 @@ internal fun GuideOrderMenu(
  */
 @Composable
 internal fun GuideChannelMenu(
-    channel: ChannelEntity,
+    channel: LiveChannelRow,
     isFavorite: Boolean,
     epgOffsetValue: String,
     showNumber: Boolean,

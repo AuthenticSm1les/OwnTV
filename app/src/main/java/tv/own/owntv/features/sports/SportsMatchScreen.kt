@@ -48,10 +48,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.live.ProviderTags
+import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.WatchFilter
-import tv.own.owntv.core.sports.WatchOption
 import tv.own.owntv.core.sports.WatchTier
 import tv.own.owntv.core.sports.model.Match
 import tv.own.owntv.core.sports.model.MatchEvent
@@ -108,7 +107,7 @@ internal val TierPick = Color(0xFFE7C56A)
 fun SportsMatchScreen(
     vm: SportsViewModel,
     liveVm: LiveViewModel,
-    onPlayChannel: (ChannelEntity, List<ChannelEntity>) -> Unit,
+    onPlayChannel: (LogicalWatchOption, List<LogicalWatchOption>) -> Unit,
     onOpenFilters: () -> Unit,
     onOpenLeague: (Match) -> Unit,
     onOpenTeam: (TeamRef) -> Unit,
@@ -130,7 +129,7 @@ fun SportsMatchScreen(
     val m = state.match
     var tab by remember { mutableStateOf(MatchTab.TIMELINE) }
     var revealed by remember(m.key) { mutableStateOf(false) }
-    var focused by remember { mutableStateOf<WatchOption?>(null) }
+    var focused by remember { mutableStateOf<LogicalWatchOption?>(null) }
     val firstRow = remember { FocusRequester() }
     val tabFocus = remember { FocusRequester() }
     // A side of the score box under focus: the key hints say OK opens its team page.
@@ -141,11 +140,11 @@ fun SportsMatchScreen(
     // The focused channel plays in the box above after the focus settles, exactly as in Live TV.
     val showNumbers = LocalShowChannelNumbers.current
     val previewOn by liveVm.livePreviewEnabled.collectAsStateWithLifecycle()
-    LaunchedEffect(logicalChannelId(focused?.channel), previewOn) {
-        val ch = focused?.channel ?: return@LaunchedEffect
+    LaunchedEffect(focused?.channel?.channelId, previewOn) {
+        val option = focused ?: return@LaunchedEffect
         if (!previewOn) return@LaunchedEffect
         kotlinx.coroutines.delay(700)
-        liveVm.playPreviewForSports(ch)
+        liveVm.playPreviewForSports(option.channel, option.playbackSourceRowId())
     }
     val watchFocus = remember { FocusRequester() }
     val findFocus = remember { FocusRequester() }
@@ -176,13 +175,13 @@ fun SportsMatchScreen(
 
     val sep = stringResource(R.string.content_epg_bits_separator)
     val shown = state.list.shown
-    val play: (WatchOption) -> Unit = { o ->
+    val play: (LogicalWatchOption) -> Unit = { o ->
         val options = shown.ifEmpty { listOf(o) }
-        vm.playedFrom(m, options, o.channel)
-        onPlayChannel(o.channel, options.map { it.channel })
+        vm.playedFrom(m, options, o)
+        onPlayChannel(o, options)
     }
     // Back from the player: focus the channel that was playing, not the first.
-    val focusTarget = shown.firstOrNull { logicalChannelId(it.channel) == vm.lastPlayedChannelId } ?: shown.firstOrNull()
+    val focusTarget = shown.firstOrNull { it.channel.channelId == vm.lastPlayedChannelId } ?: shown.firstOrNull()
 
     Box(modifier.fillMaxSize().onPreviewKeyEvent {
         if (it.type == KeyEventType.KeyDown) interacted = true
@@ -285,8 +284,8 @@ fun SportsMatchScreen(
                 }
                 val video = focused ?: shown.firstOrNull()
                 GuideVideo(
-                    channel = video?.channel,
-                    channelLine = video?.channel?.let { listOfNotNull(it.number?.takeIf { showNumbers }?.toString(), ProviderTags.parse(it.name).name).joinToString(sep) },
+                    logoUrl = video?.channel?.logoUrl,
+                    channelLine = video?.channel?.let { listOfNotNull(it.number?.takeIf { showNumbers }?.toString(), ProviderTags.parse(it.originalName ?: it.name).name).joinToString(sep) },
                     nowTitle = video?.guideTitle,
                     previewEngine = liveVm.previewEngine,
                     showVideo = previewOn && focused != null,
@@ -304,11 +303,11 @@ fun SportsMatchScreen(
                 FilterChips(state.filter, onOpenFilters)
                 // Ends above the key hints at the bottom of the screen, which would otherwise cover the last rows.
                 LazyColumn(Modifier.weight(1f).padding(top = 6.mpx, bottom = 84.mpx).focusRestorer().focusGroup()) {
-                    items(shown, key = { logicalChannelId(it.channel) ?: it.channel.id }) { o ->
+                    items(shown, key = { it.channel.channelId }) { o ->
                         ChannelRow(
                             o, m,
                             onClick = { play(o) },
-                            onHold = { vm.rememberChannel(m, o.channel) },
+                            onHold = { vm.rememberChannel(m, o) },
                             modifier = Modifier
                                 .then(if (o === focusTarget) Modifier.focusRequester(firstRow) else Modifier)
                                 .onFocusChanged { if (it.isFocused) focused = o },
@@ -363,7 +362,7 @@ private fun MatchTab.label(sport: Sport): Int = when (this) {
  * the broadcasters ESPN lists, United States services only. The page's list scrolls, so this does too.
  */
 @Composable
-private fun Broadcasts(m: Match, found: List<WatchOption>?) {
+private fun Broadcasts(m: Match, found: List<LogicalWatchOption>?) {
     Column(Modifier.fillMaxWidth().padding(18.mpx), verticalArrangement = Arrangement.spacedBy(9.mpx)) {
         Text(stringResource(R.string.sports_broadcasts_guide), style = stageText(20, 800), color = StageColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val guide = found?.filter { it.tier == WatchTier.GUIDE || it.tier == WatchTier.EVENT }
@@ -664,7 +663,7 @@ internal fun qualityTag(rank: Int): String? = when (rank) {
  * and its country.
  */
 @Composable
-internal fun ChannelRow(o: WatchOption, m: Match, onClick: () -> Unit, onHold: (() -> Unit)?, modifier: Modifier = Modifier, playing: Boolean = false) {
+internal fun ChannelRow(o: LogicalWatchOption, m: Match, onClick: () -> Unit, onHold: (() -> Unit)?, modifier: Modifier = Modifier, playing: Boolean = false) {
     StageRow(onClick = onClick, onLongClick = onHold, height = 90.mpx, modifier = modifier.fillMaxWidth(), horizontalPadding = 18.mpx) { _ ->
         ChannelLogoTile(
             logoUrl = o.channel.logoUrl,
@@ -697,7 +696,7 @@ internal fun ChannelRow(o: WatchOption, m: Match, onClick: () -> Unit, onHold: (
 @Composable
 private fun FindChannels(
     search: ChannelSearch,
-    play: (WatchOption) -> Unit,
+    play: (LogicalWatchOption) -> Unit,
     watchFocus: FocusRequester,
     findFocus: FocusRequester,
     onFind: () -> Unit,
@@ -715,8 +714,8 @@ private fun FindChannels(
         } else {
             if (pick != null) {
                 StageButton(
-                    stringResource(R.string.sports_watch_on, pick.name),
-                    onClick = { play(WatchOption(pick, WatchTier.REMEMBERED)) },
+                    stringResource(R.string.sports_watch_on, pick.facets.name),
+                    onClick = { play(pick.copy(tier = WatchTier.REMEMBERED)) },
                     modifier = Modifier.focusRequester(watchFocus), icon = OwnTVIcon.PLAY, tinted = true,
                 )
             }

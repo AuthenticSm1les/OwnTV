@@ -1,6 +1,7 @@
 package tv.own.owntv.features.live
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tv.own.owntv.core.model.LiveChannelRef
@@ -90,6 +91,18 @@ class LiveChannelUiTest {
     }
 
     @Test
+    fun `logical entity adapter keeps logical id, epg and widest archive for core readers`() {
+        val r = row(source(101, catchup = false), source(102, catchup = true, catchupDays = 5))
+        val entity = r.toLogicalEntity()
+        assertEquals(11L, entity.id)
+        assertEquals("n:sky cinema", entity.identityKey)
+        assertEquals("Sky Cinema", entity.name)
+        assertEquals(42, entity.number)
+        assertTrue(entity.catchup)
+        assertEquals(5, entity.catchupDays)
+    }
+
+    @Test
     fun `playback adapter opens the planner source while keeping the logical channel id`() {
         val r = row(source(101), source(102, playlist = 4))
         val resolved = ResolvedLiveSource(
@@ -117,5 +130,15 @@ class LiveChannelUiTest {
         val s = source(101, name = "Sky Cinema ᴴᴰ")
         assertTrue("HD" in s.qualityTags)
         assertEquals("Playlist 3", s.sourceLabel)
+    }
+
+    @Test
+    fun `category lock checks cover every logical category of the row`() {
+        val r = row(source(101), categories = setOf(7L, 9L))
+        assertTrue(r.hasSealedCategory(setOf(9L)))
+        assertFalse(r.hasSealedCategory(setOf(3L)))
+        assertTrue(r.allCategoriesUnreachable(setOf(7L, 9L, 11L)))
+        assertFalse(r.allCategoriesUnreachable(setOf(7L)))
+        assertFalse(row(source(101), categories = emptySet()).allCategoriesUnreachable(setOf(7L)))
     }
 }

@@ -11,9 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.dao.SourceDao
-import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.core.sports.AlertKind
@@ -23,15 +21,15 @@ import tv.own.owntv.core.sports.MatchAlert
 import tv.own.owntv.core.sports.MatchAlertDiff
 import tv.own.owntv.core.sports.SportsMemory
 import tv.own.owntv.core.sports.SportsRepository
+import tv.own.owntv.core.sports.LogicalWatchList
+import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.WatchFilter
-import tv.own.owntv.core.sports.WatchList
-import tv.own.owntv.core.sports.WatchOption
 import tv.own.owntv.core.sports.WatchReader
 import tv.own.owntv.core.sports.model.Match
 import java.util.Locale
 
 /** A channel started from a match: the match, and every channel showing it, best first (after the filter). */
-data class SportsSession(val match: Match, val options: List<WatchOption>)
+data class SportsSession(val match: Match, val options: List<LogicalWatchOption>)
 
 /**
  * What the player knows about Sports: which match the playing channel was started from, its
@@ -44,13 +42,12 @@ class SportsPlayback(
     private val sourceDao: SourceDao,
     private val repository: SportsRepository,
     private val watchReader: WatchReader,
-    private val logicalChannels: LogicalChannelRepository,
 ) {
     private val _session = MutableStateFlow<SportsSession?>(null)
     val session: StateFlow<SportsSession?> = _session.asStateFlow()
 
     /** The match page the player's *Match* button asked for, and the channel Back from it returns to. */
-    val pendingMatch = MutableStateFlow<Pair<Match, ChannelEntity?>?>(null)
+    val pendingMatch = MutableStateFlow<Pair<Match, LogicalWatchOption?>?>(null)
 
     /** The team page Settings → Sports → My teams asked for: the section opens on it. */
     val pendingTeam = MutableStateFlow<tv.own.owntv.core.sports.FollowedTeam?>(null)
@@ -65,7 +62,7 @@ class SportsPlayback(
     /** The channel last played from a match page, so its row takes focus again on return. */
     var lastPlayedChannelId: Long? = null
 
-    fun start(match: Match, options: List<WatchOption>) { _session.value = SportsSession(match, options) }
+    fun start(match: Match, options: List<LogicalWatchOption>) { _session.value = SportsSession(match, options) }
 
     /** [match] as it stands now, refreshed while collected (`Demand.PlayerScore`: that one league, 30 s live). */
     fun score(match: Match): Flow<Match> =
@@ -98,11 +95,10 @@ class SportsPlayback(
      * [match]'s channels as "Watch live" lists them by default (the profile's filter) — only if Find
      * channels already found them; empty otherwise, and nothing is searched here.
      */
-    suspend fun channelsFor(match: Match): List<WatchOption> {
+    suspend fun channelsFor(match: Match): List<LogicalWatchOption> {
         val config = settings.activeSportsConfig.first()
         val active = activeProfileSources(settings, sourceDao).first()
-        val options = watchReader.found(match) { SportsMemory.rememberedFor(config, it) } ?: return emptyList()
-        val enriched = logicalChannels.enrichSportsOptions(active.profileId, options)
-        return WatchList.of(enriched, WatchFilter.from(config, Locale.getDefault().language, active.liveSourceIds)).shown
+        val options = watchReader.foundLogical(match) { SportsMemory.rememberedFor(config, it) } ?: return emptyList()
+        return LogicalWatchList.of(options, WatchFilter.from(config, Locale.getDefault().language, active.liveSourceIds)).shown
     }
 }

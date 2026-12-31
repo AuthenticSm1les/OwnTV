@@ -35,7 +35,6 @@ import tv.own.owntv.core.database.dao.SeriesDao
 import tv.own.owntv.core.database.dao.SourceDao
 import tv.own.owntv.core.database.dao.TrendingDao
 import tv.own.owntv.core.database.dao.resolveExistingProfileId
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.MovieEntity
 import tv.own.owntv.core.database.entity.SeriesEntity
 import tv.own.owntv.core.database.entity.MetadataCacheEntity
@@ -43,7 +42,6 @@ import tv.own.owntv.core.home.HeroItem
 import tv.own.owntv.core.home.HomeFeedReader
 import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.model.LiveChannelRow
-import tv.own.owntv.features.live.toDisplayChannel
 import tv.own.owntv.features.live.id
 import tv.own.owntv.features.live.name
 import tv.own.owntv.core.home.TrendingHomeItem

@@ -1,51 +1,45 @@
 package tv.own.owntv.features.sports
 
 import tv.own.owntv.core.database.entity.ChannelEntity
-import tv.own.owntv.core.live.LogicalChannelRepository
-import tv.own.owntv.core.model.LiveChannelRow
+import tv.own.owntv.core.model.LiveSource
+import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.WatchOption
-import tv.own.owntv.features.live.catchup
-import tv.own.owntv.features.live.catchupDays
-import tv.own.owntv.features.live.displayLogoUrl
-import tv.own.owntv.features.live.id
-import tv.own.owntv.features.live.name
-import tv.own.owntv.features.live.number
-import tv.own.owntv.features.live.primaryCategoryId
-
-/** The logical channel id behind a WatchOption's source-row channel (source rows keep their row id for tuning). */
-fun logicalChannelId(channel: ChannelEntity?): Long? = channel?.let { it.channelId ?: it.id }
-
-fun WatchOption.logicalChannelId(): Long? = logicalChannelId(channel)
-
-/** Sports reminder option: the logical channel id is what ReminderManager/Guide store and resolve. */
-fun WatchOption.forLogicalReminder(): WatchOption {
-    val logicalId = logicalChannelId() ?: return this
-    return copy(channel = channel.copy(id = logicalId), facets = facets.copy(name = channel.name))
-}
 
 /**
- * Enrich a source-row channel with its logical channel's user-facing fields (renamed name, logical
- * number, logo, resolved EPG binding) while keeping the source row id/playlist/stream binding intact.
+ * The source binding a logical Sports option should tune: the option's [LogicalWatchOption.selectedSource]
+ * first (Core's planner selection), then the first eligible source (optionally restricted to [sourceIds]).
  */
-fun LiveChannelRow.enrichSportsChannel(channel: ChannelEntity): ChannelEntity = channel.copy(
-    channelId = id,
-    name = name,
-    number = number,
-    logoUrl = displayLogoUrl,
-    epgChannelId = epgChannelId,
-    catchup = catchup,
-    catchupDays = catchupDays,
-    categoryId = channel.categoryId ?: primaryCategoryId,
-)
-
-suspend fun LogicalChannelRepository.enrichSportsChannel(profileId: Long, channel: ChannelEntity): ChannelEntity {
-    val logicalId = channel.channelId ?: channel.id
-    val row = channelRow(profileId, logicalId) ?: return channel
-    return row.enrichSportsChannel(channel)
+fun LogicalWatchOption.playbackSource(sourceIds: Set<Long> = emptySet()): LiveSource? {
+    val selected = selectedSource
+    if (selected != null && selected.enabled && (sourceIds.isEmpty() || selected.sourceId in sourceIds)) return selected
+    return eligibleSource(sourceIds)
 }
 
-suspend fun LogicalChannelRepository.enrichSportsOptions(profileId: Long, options: List<WatchOption>): List<WatchOption> =
-    options.map { option ->
-        val enriched = enrichSportsChannel(profileId, option.channel)
-        option.copy(channel = enriched, facets = option.facets.copy(name = enriched.name))
-    }
+/** Concrete source row to request from Live's logical planner for this option. */
+fun LogicalWatchOption.playbackSourceRowId(sourceIds: Set<Long> = emptySet()): Long? =
+    playbackSource(sourceIds)?.sourceRowId
+
+/**
+ * Minimal boundary adapter for Core's [tv.own.owntv.core.sports.SportsAlertsSetup], which still takes
+ * legacy [WatchOption]s: the reminder stores the logical channel id, its selected source's guide binding
+ * and the provider-facing channel name. Core should add a LogicalWatchOption overload and remove this.
+ */
+fun LogicalWatchOption.toReminderWatchOption(): WatchOption {
+    val source = selectedSource ?: eligibleSource()
+    val name = facets.name.ifBlank { source?.providerName ?: source?.name ?: channel.name }
+    return WatchOption(
+        channel = ChannelEntity(
+            id = channel.channelId,
+            channelId = channel.channelId,
+            sourceId = source?.sourceId ?: 0L,
+            name = name,
+            epgChannelId = selectedSource?.epgChannelId ?: channel.epgChannelId,
+            number = channel.number,
+            logoUrl = channel.logoUrl,
+            streamUrl = source?.streamUrl.orEmpty(),
+        ),
+        tier = tier,
+        guideTitle = guideTitle,
+        facets = facets.copy(name = name),
+    )
+}

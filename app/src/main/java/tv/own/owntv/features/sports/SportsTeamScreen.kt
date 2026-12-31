@@ -49,7 +49,7 @@ import tv.own.owntv.R
 import tv.own.owntv.core.sports.FollowedTeam
 import tv.own.owntv.core.sports.MatchNotifications
 import tv.own.owntv.core.sports.SportsCatalog
-import tv.own.owntv.core.sports.WatchOption
+import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.model.League
 import tv.own.owntv.core.sports.model.Match
 import tv.own.owntv.core.sports.model.MatchState
@@ -111,11 +111,11 @@ internal fun SportsTeamScreen(
     var resultsTab by remember(ref) { mutableStateOf(false) }
     val revealed = remember(ref) { mutableStateListOf<String>() }
     var menuFor by remember { mutableStateOf<Match?>(null) }
-    var menuChannels by remember { mutableStateOf<List<WatchOption>>(emptyList()) }
+    var menuChannels by remember { mutableStateOf<List<LogicalWatchOption>>(emptyList()) }
     LaunchedEffect(menuFor) { menuChannels = menuFor?.let { vm.channelsFound(it) }.orEmpty() }
     val schedule = state?.schedule
     val next = schedule?.fixtures?.firstOrNull()
-    var nextChannels by remember { mutableStateOf<List<WatchOption>>(emptyList()) }
+    var nextChannels by remember { mutableStateOf<List<LogicalWatchOption>>(emptyList()) }
     LaunchedEffect(next?.key) { nextChannels = next?.let { vm.channelsFound(it) }.orEmpty() }
     val tabFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {

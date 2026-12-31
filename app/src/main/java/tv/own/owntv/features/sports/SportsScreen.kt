@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
-import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.model.League
 import tv.own.owntv.core.sports.model.Match
 import tv.own.owntv.features.live.LiveViewModel
@@ -45,7 +45,7 @@ private sealed interface SportsPage {
  */
 @Composable
 fun SportsScreen(
-    onPlayChannel: (ChannelEntity, List<ChannelEntity>) -> Unit,
+    onPlayChannel: (LogicalWatchOption, List<LogicalWatchOption>) -> Unit,
     onAddPlaylist: () -> Unit,
     onChildFocused: () -> Unit,
     onEntryHook: (((() -> Boolean)?) -> Unit)?,
@@ -70,7 +70,7 @@ fun SportsScreen(
     val stack = remember { mutableStateListOf<SportsPage>() }
     var filters by remember { mutableStateOf(false) }
     // Set when the page was opened from the player's Match button: Back plays that channel again.
-    var returnTo by remember { mutableStateOf<ChannelEntity?>(null) }
+    var returnTo by remember { mutableStateOf<LogicalWatchOption?>(null) }
     // The row or card a match was opened from, so Back lands on it.
     var lastKey by remember { mutableStateOf<String?>(null) }
     val open: (Match) -> Unit = { m -> lastKey = m.key; stack.add(SportsPage.MatchPage(m)); vm.open(m) }
@@ -133,7 +133,7 @@ fun SportsScreen(
                     val ch = returnTo
                     returnTo = null
                     back()
-                    if (ch != null) onPlayChannel(ch, playback.session.value?.options?.map { it.channel }.orEmpty())
+                    if (ch != null) onPlayChannel(ch, playback.session.value?.options?.ifEmpty { listOf(ch) } ?: listOf(ch))
                 },
                 active = active,
                 contentStart = contentStart,

@@ -59,7 +59,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.epg.displayLogoUrl
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.i18n.HorizontalDirection
@@ -262,32 +261,6 @@ private fun detailsLine(now: XtEpgEntry, details: EpgDetails?): String {
 @Composable
 internal fun LiveStagePane(
     channel: LiveChannelRow?,
-    channelName: String?,
-    nowNext: EpgNowNext?,
-    previewEngine: tv.own.owntv.player.LivePreviewEngine,
-    showVideo: Boolean,
-    singleSessionBlocked: Boolean,
-    showNumber: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    LiveStagePaneContent(
-        hasChannel = channel != null,
-        logoUrl = channel?.displayLogoUrl,
-        number = channel?.number,
-        channelName = channelName,
-        nowNext = nowNext,
-        previewEngine = previewEngine,
-        showVideo = showVideo,
-        singleSessionBlocked = singleSessionBlocked,
-        showNumber = showNumber,
-        modifier = modifier,
-    )
-}
-
-/** Temporary source-row overload for the not-yet-migrated Search preview panel (Phase 2b). */
-@Composable
-internal fun LiveStagePane(
-    channel: ChannelEntity?,
     channelName: String?,
     nowNext: EpgNowNext?,
     previewEngine: tv.own.owntv.player.LivePreviewEngine,

@@ -58,6 +58,14 @@ val LiveChannelRow.displayLogoUrl: String?
         return epgIcon ?: channel.logoUrl ?: primarySource?.logoUrl
     }
 
+/** True when any of the logical row's categories is currently sealed by a category lock. */
+fun LiveChannelRow.hasSealedCategory(sealedCategoryIds: Set<Long>): Boolean =
+    categories.any { it in sealedCategoryIds }
+
+/** True when the row belongs to categories and every one of them is unreachable (hidden, not linked). */
+fun LiveChannelRow.allCategoriesUnreachable(unreachableCategoryIds: Set<Long>): Boolean =
+    categories.isNotEmpty() && categories.all { it in unreachableCategoryIds }
+
 /** Every customization key this logical row answers to: logical `ch:` first, then source variant/legacy keys. */
 fun LiveChannelRow.customizationKeys(): List<String> = buildList {
     add(logicalKey)

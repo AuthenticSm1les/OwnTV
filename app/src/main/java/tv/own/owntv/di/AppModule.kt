@@ -21,6 +21,8 @@ import tv.own.owntv.core.content.SearchReader
 import tv.own.owntv.core.home.HomeFeedReader
 import tv.own.owntv.core.live.GuideReader
 import tv.own.owntv.core.live.LiveEpgReader
+import tv.own.owntv.core.sports.RoomWatchData
+import tv.own.owntv.core.sports.WatchData
 import tv.own.owntv.features.home.HomeViewModel
 import tv.own.owntv.features.live.LiveViewModel
 import tv.own.owntv.features.movies.MovieViewModel
@@ -91,6 +93,21 @@ val appModule = module {
             profileDao = get(),
             trendingDao = get(),
             guide = get(),
+            logicalRepo = get(),
+        )
+    }
+    // Core's DataModule still constructs RoomWatchData with a null logical repository. This app
+    // module is loaded after it, so override WatchData with the logical read model wired in: the
+    // one WatchData binding the App resolves, and WatchReader/SportOnChannels get it by type.
+    single<WatchData> {
+        RoomWatchData(
+            epgDao = get(),
+            channelDao = get(),
+            categoryDao = get(),
+            sourceDao = get(),
+            profileDao = get(),
+            customize = get(),
+            settings = get(),
             logicalRepo = get(),
         )
     }
@@ -188,7 +205,6 @@ val appModule = module {
             sourceRepository = get(),
             settings = get(),
             importFinalizer = get(),
-            channelDao = get(),
             categoryDao = get(),
             customizationStore = get(),
             navVisibility = get(),
@@ -217,6 +233,7 @@ val appModule = module {
             importer = get(),
             sourceEditor = get(),
             theIntroDb = get(),
+            logicalChannels = get(),
         )
     }
     viewModelOf(::LocalSyncViewModel)

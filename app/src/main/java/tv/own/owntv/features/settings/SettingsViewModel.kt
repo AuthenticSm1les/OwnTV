@@ -43,8 +43,12 @@ import tv.own.owntv.core.util.classifySyncFailure
 import tv.own.owntv.core.sync.work.CatalogSyncState
 import tv.own.owntv.core.sync.work.CatalogSyncScheduler
 import tv.own.owntv.core.database.dao.resolveExistingProfileId
-import tv.own.owntv.core.database.entity.nameKeyOf
 import tv.own.owntv.core.launcher.LauncherIntegrationRepository
+import tv.own.owntv.core.live.LiveKey
+import tv.own.owntv.core.live.LogicalChannelRepository
+import tv.own.owntv.core.model.LiveChannelRow
+import tv.own.owntv.core.repository.ActiveProfileSources
+import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.ChNavLimits
 import tv.own.owntv.core.settings.EpgRefresh
 import tv.own.owntv.core.settings.PanelSection
@@ -64,7 +68,7 @@ class SettingsViewModel(
     private val sourceRepository: SourceRepository,
     private val settings: SettingsRepository,
     private val importFinalizer: tv.own.owntv.core.sync.ImportFinalizer,
-    private val channelDao: tv.own.owntv.core.database.dao.ChannelDao,
+    private val logicalChannels: LogicalChannelRepository,
     private val categoryDao: tv.own.owntv.core.database.dao.CategoryDao,
     private val customizationStore: tv.own.owntv.core.customize.CustomizationStore,
     private val navVisibility: tv.own.owntv.core.nav.NavVisibility,
@@ -237,7 +241,7 @@ class SettingsViewModel(
     val catchupChannelCount: StateFlow<Int> = sources
         .flatMapLatest { srcs ->
             val ids = srcs.map { it.id }
-            kotlinx.coroutines.flow.flow { emit(if (ids.isEmpty()) 0 else channelDao.countCatchup(ids)) }
+            if (ids.isEmpty()) flowOf(0) else logicalChannels.catchupCount(ids)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
@@ -643,61 +647,44 @@ class SettingsViewModel(
     private val startupChannelRefresh = MutableStateFlow(0)
 
     @OptIn(kotlinx.coroutines.FlowPreview::class)
-    val startupChannelResults: StateFlow<List<tv.own.owntv.core.database.entity.ChannelEntity>> =
+    val startupChannelResults: StateFlow<List<LiveChannelRow>> =
         combine(
-            settings.activeProfileId,
+            activeProfileSources(settings, sourceDao),
             _startupChannelQuery.debounce(180),
             startupChannelRefresh,
-        ) { profileId, query, _ -> profileId to query }
-            .mapLatest { (profileId, query) -> loadStartupChannelResults(profileId, query) }
+        ) { active, query, _ -> active to query }
+            .mapLatest { (active, query) -> loadStartupChannelResults(active, query) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun setStartupChannelQuery(query: String) { _startupChannelQuery.value = query }
 
     fun refreshStartupChannelPicker() { startupChannelRefresh.value++ }
 
-    fun setStartupChannel(channel: tv.own.owntv.core.database.entity.ChannelEntity) {
+    fun setStartupChannel(channel: LiveChannelRow) {
         viewModelScope.launch {
             val profileId = settings.activeProfileId.first()
             if (profileId < 0L) return@launch
-            settings.setSpecificStartupChannel(
-                profileId,
-                tv.own.owntv.core.settings.StartupChannelRef(
-                    sourceId = channel.sourceId,
-                    remoteId = channel.remoteId,
-                    name = channel.name,
-                    itemId = channel.id,
-                ),
-            )
+            val ref = channel.toStartupChannelRef() ?: return@launch
+            settings.setSpecificStartupChannel(profileId, ref)
         }
     }
 
     private suspend fun loadStartupChannelResults(
-        profileId: Long,
+        active: ActiveProfileSources,
         query: String,
-    ): List<tv.own.owntv.core.database.entity.ChannelEntity> {
-        if (profileId < 0L) return emptyList()
-        val sources = sourceDao.observeForProfile(profileId).first().filter { it.syncLive }
-        val defaultSourceId = settings.defaultSourceId.first()
-        val sourceIds = if (defaultSourceId > 0L && sources.any { it.id == defaultSourceId }) {
-            listOf(defaultSourceId)
-        } else {
-            sources.map { it.id }
+    ): List<LiveChannelRow> {
+        if (active.profileId < 0L || active.liveSourceIds.isEmpty()) return emptyList()
+        val q = query.trim().takeIf { it.isNotEmpty() }
+        return withContext(kotlinx.coroutines.Dispatchers.IO) {
+            logicalChannels.visibleRows(
+                profileId = active.profileId,
+                active = active,
+                key = LiveKey.All,
+                query = q,
+                alpha = true,
+                limit = 300,
+            )
         }
-        if (sourceIds.isEmpty()) return emptyList()
-        val customizations = customizationStore.observeVisible(profileId, tv.own.owntv.core.model.MediaType.LIVE).first()
-        val isKids = profileDao.getById(profileId)?.isKids == true
-        val hiddenCategoryIds = tv.own.owntv.core.content.AdultCategoryClassifier.hiddenCategoryIds(
-            categoryDao.observe(sourceIds, tv.own.owntv.core.model.MediaType.LIVE).first(),
-            customizations.hiddenCategories,
-            isKids,
-        ) - customizations.shownLinkedFolderIds
-        return channelDao.searchList(nameKeyOf(query.trim()), sourceIds, 500)
-            .asSequence()
-            .filter { tv.own.owntv.core.customize.CustomizeKeys.channel(it) !in customizations.hiddenItems }
-            .filter { it.categoryId == null || it.categoryId !in hiddenCategoryIds }
-            .take(300)
-            .toList()
     }
 
     val resumeMode: StateFlow<SettingsRepository.ResumeMode> =

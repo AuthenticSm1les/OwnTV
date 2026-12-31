@@ -33,9 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.tv.material3.Text
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
-import tv.own.owntv.core.epg.displayLogoUrl
 import tv.own.owntv.core.home.HomeFeedReader
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.features.live.displayLogoUrl
@@ -118,23 +116,6 @@ internal fun OnNowCard(
     width = width, oneLine = oneLine, onLongClick = onLongClick,
 )
 
-/** Display-adapter overload for More › Favourites until its cards migrate to LiveChannelRow. */
-@Composable
-internal fun OnNowCard(
-    channel: ChannelEntity,
-    programme: EpgProgrammeEntity?,
-    now: Long,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    width: Dp = 336.mpx,
-    oneLine: Boolean = false,
-    onLongClick: (() -> Unit)? = null,
-) = OnNowCardContent(
-    name = channel.name, logoUrl = channel.displayLogoUrl, number = channel.number,
-    programme = programme, now = now, onClick = onClick, modifier = modifier,
-    width = width, oneLine = oneLine, onLongClick = onLongClick,
-)
-
 @Composable
 private fun OnNowCardContent(
     name: String,
@@ -197,12 +178,6 @@ private fun OnNowCardContent(
  */
 @Composable
 fun ChannelPlate(channel: LiveChannelRow, modifier: Modifier = Modifier) {
-    ChannelPlateContent(channel.displayLogoUrl, channel.number, channel.name, modifier)
-}
-
-/** Display-adapter overload for More › History/History cards. */
-@Composable
-fun ChannelPlate(channel: ChannelEntity, modifier: Modifier = Modifier) {
     ChannelPlateContent(channel.displayLogoUrl, channel.number, channel.name, modifier)
 }
 

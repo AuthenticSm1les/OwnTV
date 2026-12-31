@@ -67,7 +67,6 @@ import tv.own.owntv.R
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.Key
 import tv.own.owntv.core.customize.CustomizeKeys
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.database.entity.ContentOrderEntity
 import tv.own.owntv.core.i18n.HorizontalDirection
@@ -151,7 +150,7 @@ fun LiveScreen(
     val sortMode by vm.sortMode.collectAsStateWithLifecycle()
     val livePreviewSetting by vm.livePreviewEnabled.collectAsStateWithLifecycle()
     val previewOnOk by vm.livePreviewOnOk.collectAsStateWithLifecycle()
-    val paneChannel by vm.paneRow.collectAsStateWithLifecycle()
+    val paneRow by vm.paneRow.collectAsStateWithLifecycle()
     val channels = vm.channels.collectAsLazyPagingItems()
     val moveState by vm.moveState.collectAsStateWithLifecycle()
     val categoryMoveState by vm.categoryMoveState.collectAsStateWithLifecycle()
@@ -199,7 +198,7 @@ fun LiveScreen(
     // screen); this takes it back whenever the pane can play again — back from the player or another tab.
     LaunchedEffect(effectivePreview, previewArmed, previewOnOk) {
         if (!previewOnOk || !effectivePreview || !previewArmed) return@LaunchedEffect
-        vm.paneChannel.value?.let(vm::playPreview)
+        paneRow?.let(vm::playPreview)
     }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -870,7 +869,7 @@ fun LiveScreen(
                                         if (rememberLive) perCategoryChannelIds[selectedKey] = channel.id
                                     },
                                     onClick = {
-                                        when (okAction(previewOnOk, effectivePreview && previewShown, paneChannel?.id, channel.id)) {
+                                        when (okAction(previewOnOk, effectivePreview && previewShown, paneRow?.id, channel.id)) {
                                             OkAction.PREVIEW -> vm.playPreview(channel)
                                             OkAction.WATCH -> {
                                                 vm.watchFullscreen(channel, channels.itemSnapshotList.items.filterNotNull())
@@ -910,13 +909,13 @@ fun LiveScreen(
         if (previewShown) {
             // With "OK previews first" the video and its name plate stay on the channel OK chose while
             // the programme below follows the highlight; before any OK, the highlight as before.
-            val videoChannel = if (previewOnOk) paneChannel ?: previewChannel else previewChannel
+            val videoChannel = if (previewOnOk) paneRow ?: previewChannel else previewChannel
             LiveStagePane(
                 channel = videoChannel,
                 channelName = videoChannel?.let { ProviderTags.parse(it.name).name },
                 nowNext = nowNext,
                 previewEngine = vm.previewEngine,
-                showVideo = effectivePreview && (!previewOnOk || paneChannel != null),
+                showVideo = effectivePreview && (!previewOnOk || paneRow != null),
                 singleSessionBlocked = previewBlockedSingleSession,
                 showNumber = showChannelNumbers,
                 modifier = Modifier
@@ -953,7 +952,7 @@ fun LiveScreen(
         val epgVm: tv.own.owntv.features.epg.EpgViewModel = koinViewModel()
         tv.own.owntv.features.epg.ProgrammeDayPage(
             vm = epgVm,
-            channel = ch.toDisplayChannel(),
+            channel = ch,
             showNumber = showChannelNumbers,
             focusStartMs = null,
             startDay = programmeDay,

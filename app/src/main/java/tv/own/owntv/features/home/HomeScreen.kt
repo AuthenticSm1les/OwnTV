@@ -79,7 +79,6 @@ import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import tv.own.owntv.R
 import tv.own.owntv.core.database.dao.TrendingDao
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.features.live.id
 import tv.own.owntv.features.live.logoUrl

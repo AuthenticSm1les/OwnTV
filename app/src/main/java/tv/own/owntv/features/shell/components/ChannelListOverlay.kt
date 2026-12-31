@@ -42,7 +42,6 @@ import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.i18n.HorizontalDirection
@@ -57,7 +56,6 @@ import tv.own.owntv.features.live.id
 import tv.own.owntv.features.live.name
 import tv.own.owntv.features.live.number
 import tv.own.owntv.features.live.sourceId
-import tv.own.owntv.features.live.toDisplayChannel
 import tv.own.owntv.core.live.ProviderTags
 import tv.own.owntv.features.settings.SettingsViewModel
 import tv.own.owntv.ui.components.chNavPaging
@@ -79,7 +77,7 @@ import tv.own.owntv.ui.theme.stageText
  */
 class ChannelListGuide(
     val vm: EpgViewModel,
-    val onPlayFromStart: (ChannelEntity, EpgProgrammeEntity) -> Unit,
+    val onPlayFromStart: (LiveChannelRow, EpgProgrammeEntity) -> Unit,
 )
 
 /**
@@ -383,14 +381,13 @@ private fun ChannelGuidePage(
     onClosed: (LiveChannelRow) -> Unit,
 ) {
     if (channel == null) return
-    val legacyChannel = channel.toDisplayChannel()
     ProgrammeDayPage(
         vm = guide.vm,
-        channel = legacyChannel,
+        channel = channel,
         showNumber = showNumbers,
         focusStartMs = null,
         onWatch = { onWatch(channel) },
-        onPlayFromStart = { p -> guide.onPlayFromStart(legacyChannel, p) },
+        onPlayFromStart = { p -> guide.onPlayFromStart(channel, p) },
         onDismiss = { onClosed(channel) },
     )
 }

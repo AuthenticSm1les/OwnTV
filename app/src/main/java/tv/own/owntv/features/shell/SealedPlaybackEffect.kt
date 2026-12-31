@@ -10,6 +10,7 @@ import tv.own.owntv.core.categorylock.PlayingFileCategory
 import tv.own.owntv.core.categorylock.SealedPlaybackGuard
 import tv.own.owntv.core.categorylock.sealedTileIndices
 import tv.own.owntv.features.live.LiveViewModel
+import tv.own.owntv.features.live.primaryCategoryId
 import tv.own.owntv.features.movies.MovieViewModel
 import tv.own.owntv.features.series.SeriesViewModel
 import tv.own.owntv.player.MultiviewGrid
@@ -41,12 +42,20 @@ internal fun SealedPlaybackEffect(
             playing = {
                 val vod = movieVm.playingCategoryId() ?: seriesVm.playingCategoryId() ?: files.categoryOf(player.currentMediaUrl)
                 PlayingCategories(
-                    live = liveVm.previewChannel.value?.categoryId,
+                    // Core's PlayingCategories still carries one category per surface; report the
+                    // primary category here until Core accepts the full category set (see notes).
+                    live = liveVm.previewRow.value?.let { row ->
+                        row.categories.firstOrNull { it == row.primaryCategoryId } ?: row.categories.firstOrNull()
+                    },
                     liveInPlayer = inPlayer() && (liveVm.liveOnExo.value || (player.isLiveContent && player.currentMediaUrl != null)),
                     vod = vod,
                     liveArchive = vod == null && inPlayer() && !player.isLiveContent &&
                         (liveVm.catchupActive.value || liveVm.timeshiftOffsetSec.value != null),
-                    tiles = grid()?.tiles?.map { it.channel?.categoryId }.orEmpty(),
+                    tiles = grid()?.tiles?.map { tile ->
+                        tile.channelRef?.channelId?.let { id ->
+                            liveVm.categoriesOf(id).firstOrNull() ?: liveVm.categoryOf(id)
+                        } ?: tile.channel?.categoryId
+                    }.orEmpty(),
                 )
             },
             stopLive = { shown, archive ->
@@ -60,7 +69,18 @@ internal fun SealedPlaybackEffect(
                 player.discardBackgroundRestore()
             },
             stopTiles = { sealed ->
-                grid()?.let { state -> sealedTileIndices(state.tiles.map { it.channel?.categoryId }, sealed).forEach(state::clear) }
+                grid()?.let { state ->
+                    sealedTileIndices(
+                        state.tiles.map { tile ->
+                            tile.channelRef?.channelId?.let { id ->
+                                liveVm.categoriesOf(id).firstOrNull { it in sealed }
+                                    ?: liveVm.categoriesOf(id).firstOrNull()
+                                    ?: liveVm.categoryOf(id)
+                            } ?: tile.channel?.categoryId
+                        },
+                        sealed,
+                    ).forEach(state::clear)
+                }
             },
         )
         onDispose { shellVm.sealedPlayback = null }

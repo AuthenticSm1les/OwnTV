@@ -67,6 +67,8 @@ import tv.own.owntv.core.model.MediaType
 import tv.own.owntv.core.goback.GoBackManager
 import tv.own.owntv.core.update.UpdateManager
 import tv.own.owntv.features.downloads.recordingWhen
+import tv.own.owntv.features.live.id
+import tv.own.owntv.features.live.name
 import tv.own.owntv.features.home.ChannelPlate
 import tv.own.owntv.features.home.OnNowCard
 import tv.own.owntv.features.home.timeLeftText

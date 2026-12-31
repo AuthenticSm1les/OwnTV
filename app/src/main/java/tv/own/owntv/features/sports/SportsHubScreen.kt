@@ -24,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -54,12 +55,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.sports.FollowedTeam
 import tv.own.owntv.core.sports.GuideSportItem
 import tv.own.owntv.core.sports.MatchNotifications
+import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.SportsConfig
-import tv.own.owntv.core.sports.WatchOption
 import tv.own.owntv.core.sports.model.Match
 import tv.own.owntv.core.sports.model.MatchState
 import tv.own.owntv.core.sports.model.Sport
@@ -83,6 +83,7 @@ import tv.own.owntv.ui.theme.StageColors
 import tv.own.owntv.ui.theme.mpx
 import tv.own.owntv.ui.theme.stageAccent
 import tv.own.owntv.ui.theme.stageText
+import kotlinx.coroutines.launch
 
 /** Sports whose score is a line (sets, innings), not one number a side. */
 private val LINE_SCORE_SPORTS = setOf(Sport.TENNIS, Sport.CRICKET, Sport.GOLF, Sport.RACING)
@@ -103,7 +104,7 @@ fun SportsHubScreen(
     tabFocus: FocusRequester,
     onOpenMatch: (Match) -> Unit,
     onOpenTeam: (TeamRef) -> Unit,
-    onPlayChannel: (ChannelEntity, List<ChannelEntity>) -> Unit,
+    onPlayChannel: (LogicalWatchOption, List<LogicalWatchOption>) -> Unit,
     onChildFocused: () -> Unit,
     onEntryHook: (((() -> Boolean)?) -> Unit)?,
     contentStart: Dp,
@@ -112,6 +113,7 @@ fun SportsHubScreen(
     restoreKey: String? = null,
 ) {
     val state by vm.hub.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     val cardFocus = remember { HashMap<String, FocusRequester>() }
     fun focusOf(key: String) = cardFocus.getOrPut(key) { FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(restoreKey) {
@@ -127,7 +129,7 @@ fun SportsHubScreen(
     val leagues by vm.leagues.collectAsStateWithLifecycle()
     var menuFor by remember { mutableStateOf<Match?>(null) }
     // The menu's Remind me needs a channel: one Find channels already found for that match, if any.
-    var menuChannels by remember { mutableStateOf<List<WatchOption>>(emptyList()) }
+    var menuChannels by remember { mutableStateOf<List<LogicalWatchOption>>(emptyList()) }
     androidx.compose.runtime.LaunchedEffect(menuFor) { menuChannels = menuFor?.let { vm.channelsFound(it) }.orEmpty() }
     // The tab under focus in the header, for the key hints.
     var tabFocused by remember { mutableStateOf<SportsTab?>(null) }
@@ -214,7 +216,10 @@ fun SportsHubScreen(
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(21.mpx)) {
                                     row.forEach { item ->
                                         OnChannelsRow(item, now, Modifier.weight(1f)) {
-                                            onPlayChannel(item.channels.first(), item.channels)
+                                            scope.launch {
+                                                val options = vm.onChannelsOptions(item)
+                                                if (options.isNotEmpty()) onPlayChannel(options.first(), options)
+                                            }
                                         }
                                     }
                                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -656,7 +661,7 @@ private fun OnChannelsRow(item: GuideSportItem, now: Long, modifier: Modifier, o
 internal fun MatchMenu(
     match: Match,
     config: SportsConfig,
-    channels: List<WatchOption>,
+    channels: List<LogicalWatchOption>,
     now: Long,
     onFollow: (FollowedTeam) -> Unit,
     onRemind: () -> Unit,

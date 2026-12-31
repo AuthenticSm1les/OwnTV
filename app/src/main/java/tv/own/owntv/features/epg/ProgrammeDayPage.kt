@@ -47,9 +47,7 @@ import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
-import tv.own.owntv.core.epg.displayLogoUrl
 import tv.own.owntv.core.i18n.HorizontalDirection
 import tv.own.owntv.core.i18n.arrow
 import tv.own.owntv.core.i18n.horizontalDirection
@@ -57,7 +55,14 @@ import tv.own.owntv.core.live.CatchupJumps
 import tv.own.owntv.core.live.CatchupWindow
 import tv.own.owntv.core.live.ProviderTags
 import tv.own.owntv.core.parser.EpgDetails
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.features.live.LivePlate
+import tv.own.owntv.features.live.catchup
+import tv.own.owntv.features.live.catchupDays
+import tv.own.owntv.features.live.displayLogoUrl
+import tv.own.owntv.features.live.id
+import tv.own.owntv.features.live.name
+import tv.own.owntv.features.live.number
 import tv.own.owntv.features.settings.SettingsViewModel
 import tv.own.owntv.ui.components.chNavPaging
 import tv.own.owntv.ui.format.rememberBestDateFormatter
@@ -115,7 +120,7 @@ private const val NEWEST_DAY = 1
  * is core's [CatchupWindow], which "Watch from start" follows too, so a day listed here is a day the
  * channel can play.
  */
-internal fun oldestDay(channel: ChannelEntity): Int {
+internal fun oldestDay(channel: LiveChannelRow): Int {
     if (!channel.catchup) return -1
     val windowSec = CatchupWindow.days(channel.catchupDays) * 24 * 3600
     return -(CatchupJumps.selectableDays(windowSec) - 1)
@@ -125,7 +130,7 @@ internal fun oldestDay(channel: ChannelEntity): Int {
 private fun dayStartAt(today: Long, offset: Int): Long = localMidnight(today + offset * DAY_MS + DAY_MS / 2)
 
 /** The time the page's days cover for [channel]: from the start of its oldest day to the end of tomorrow. */
-internal fun archivePageSpan(channel: ChannelEntity, nowMs: Long): LongRange {
+internal fun archivePageSpan(channel: LiveChannelRow, nowMs: Long): LongRange {
     val today = localMidnight(nowMs)
     return dayStartAt(today, oldestDay(channel)) until dayStartAt(today, NEWEST_DAY + 1)
 }
@@ -163,7 +168,7 @@ private sealed interface PageLine {
 @Composable
 internal fun ProgrammeDayPage(
     vm: EpgViewModel,
-    channel: ChannelEntity,
+    channel: LiveChannelRow,
     /** Settings → "Channel numbers": off leaves the number out of the header. */
     showNumber: Boolean,
     /** Open on this programme (its start time, on the user's clock); null opens on the one on now. */
@@ -364,7 +369,7 @@ internal fun ProgrammeDayPage(
 }
 
 @Composable
-private fun PageHeader(channel: ChannelEntity, showNumber: Boolean) {
+private fun PageHeader(channel: LiveChannelRow, showNumber: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.mpx)) {
         LivePlate(channel.displayLogoUrl, 84.mpx, 60.mpx)
         Column(Modifier.weight(1f)) {
@@ -452,7 +457,7 @@ private fun ProgrammeLine(p: EpgProgrammeEntity, now: Long, highlighted: Boolean
 @Composable
 private fun OpenProgramme(
     vm: EpgViewModel,
-    channel: ChannelEntity,
+    channel: LiveChannelRow,
     p: EpgProgrammeEntity,
     now: Long,
     inActions: Boolean,

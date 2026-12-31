@@ -21,7 +21,6 @@ import tv.own.owntv.core.companion.CompanionServerState
 import tv.own.owntv.core.customize.CustomizationStore
 import tv.own.owntv.core.customize.SectionCustomizations
 import tv.own.owntv.core.customize.sealsItemIn
-import tv.own.owntv.core.database.dao.ChannelDao
 import tv.own.owntv.core.database.dao.ContentOrderDao
 import tv.own.owntv.core.database.dao.HistoryDao
 import tv.own.owntv.core.database.dao.LogicalChannelDao
@@ -29,7 +28,6 @@ import tv.own.owntv.core.database.dao.MovieDao
 import tv.own.owntv.core.database.dao.ProgressDao
 import tv.own.owntv.core.database.dao.SeriesDao
 import tv.own.owntv.core.database.dao.SourceDao
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.ContentOrderEntity
 import tv.own.owntv.core.database.entity.EpisodeEntity
 import tv.own.owntv.core.database.entity.MovieEntity
@@ -39,13 +37,15 @@ import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.live.toChannelSourceEntity
 import tv.own.owntv.core.live.GuideSlot
 import tv.own.owntv.core.live.LiveKey
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.MediaType
 import tv.own.owntv.core.repository.ActiveProfileSources
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.core.sync.local.LocalSyncManager
 import tv.own.owntv.features.live.id
-import tv.own.owntv.features.live.toDisplayChannel
+import tv.own.owntv.features.live.name
+import tv.own.owntv.features.live.toLogicalEntity
 import tv.own.owntv.core.sync.local.PairedDevice
 import tv.own.owntv.core.categorylock.lockAwareCount
 import tv.own.owntv.core.categorylock.sealedCategoryIds
@@ -60,7 +60,7 @@ data class SyncSnapshot(val listening: Boolean = false, val devices: List<Paired
 
 /** More › Favourites: the starred items in the user's own order, with what is on each channel now. */
 data class FavouriteLists(
-    val live: List<ChannelEntity> = emptyList(),
+    val live: List<LiveChannelRow> = emptyList(),
     val onNow: Map<Long, GuideSlot> = emptyMap(),
     val movies: List<MovieEntity> = emptyList(),
     val series: List<SeriesEntity> = emptyList(),
@@ -76,7 +76,7 @@ data class HistoryEntry(
     val id: Long,
     val title: String,
     val art: String?,
-    val channel: ChannelEntity?,
+    val channel: LiveChannelRow?,
     val year: Int?,
     val episode: EpisodeEntity?,
     val watchedAt: Long,
@@ -102,7 +102,6 @@ data class FavouriteMove(val type: MediaType, val ids: List<Long>, val names: Li
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MoreCountsViewModel(
-    private val channelDao: ChannelDao,
     private val logicalChannelDao: LogicalChannelDao,
     private val logicalChannels: LogicalChannelRepository,
     private val movieDao: MovieDao,
@@ -172,11 +171,10 @@ class MoreCountsViewModel(
         if (c.profileId < 0) return FavouriteLists()
         val key = ContentOrderEntity.FAV_CONTEXT
         val rows = logicalChannels.visibleRows(c.profileId, c, LiveKey.Favorites, null, alpha = false, limit = LIST_LIMIT)
-        val live = rows.map { it.toDisplayChannel() }
+        val live = rows
         val now = System.currentTimeMillis()
-        val entitiesById = if (rows.isEmpty()) emptyMap() else logicalChannelDao.findByIds(rows.map { it.channel.channelId }).associateBy { it.id }
         val onNow = if (rows.isEmpty()) emptyMap() else guide.onNow(
-            channels = rows.mapNotNull { entitiesById[it.channel.channelId] },
+            channels = rows.map { it.toLogicalEntity() },
             sourcesByChannel = rows.associate { row -> row.channel.channelId to row.sources.map { it.toChannelSourceEntity() } },
             cust = customize.observe(c.profileId, MediaType.LIVE).first(),
             globalShiftMinutes = settings.epgOffsetMinutes.first(),
@@ -202,7 +200,7 @@ class MoreCountsViewModel(
         val timestamps = logicalChannelDao.recentlyWatchedWithTimestamp(pid, LIST_LIMIT).first().associate { it.channel.id to it.watchedAt }
         val live = logicalChannels.visibleRows(pid, c, LiveKey.History, null, alpha = false, limit = LIST_LIMIT).mapNotNull { row ->
             val watchedAt = timestamps[row.channel.channelId] ?: return@mapNotNull null
-            HistoryEntry(MediaType.LIVE, row.channel.channelId, row.channel.name, null, row.toDisplayChannel(), null, null, watchedAt, 0L, 0L)
+            HistoryEntry(MediaType.LIVE, row.channel.channelId, row.channel.name, null, row, null, null, watchedAt, 0L, 0L)
         }
         val movieAt = watched(MediaType.MOVIE)()
         val movieProgress = progressDao.getForProfileType(pid, MediaType.MOVIE).associateBy { it.itemId }
