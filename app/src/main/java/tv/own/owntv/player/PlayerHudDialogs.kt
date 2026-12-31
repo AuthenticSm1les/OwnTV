@@ -349,9 +349,9 @@ internal fun ZoomDialog(current: ZoomMode, onSelect: (ZoomMode) -> Unit, onDismi
 /**
  * "Sources": the playing logical channel's source rows (full split), offered only when there is a
  * real choice (more than one enabled source). Each row names the source with its provider/quality
- * marks; OK uses it now and hold OK pins it as Always use. Only the currently playing source carries
- * the selected radio; Auto is a separate clear-pin action, never a competing selection. A single
- * source never shows Auto or pin actions and stays info-only.
+ * marks and catch-up badge; OK uses that source now for this session. Only the currently playing
+ * source carries the selected radio/chosen state. A single source never shows a choice dialog and
+ * stays info-only.
  */
 @Composable
 internal fun SourcesDialog(sources: HudSources, onDismiss: () -> Unit) {
@@ -362,7 +362,6 @@ internal fun SourcesDialog(sources: HudSources, onDismiss: () -> Unit) {
     BackHandler { onDismiss() }
     val hasChoice = list.hasSourceChoice()
     val focusIndex = list.indexOfFirst { it.playing }.takeIf { it >= 0 } ?: 0
-    val autoIndex = list.size
     DialogScaffold(title = stringResource(R.string.player_tool_sources), onDismiss = onDismiss) {
         if (!hasChoice) {
             // Defensive info-only fallback: a single-source channel normally never opens this dialog.
@@ -396,23 +395,7 @@ internal fun SourcesDialog(sources: HudSources, onDismiss: () -> Unit) {
                     enabled = item.enabled,
                     modifier = if (index == focusIndex) Modifier.focusRequester(focus) else Modifier,
                     leading = { f -> tv.own.owntv.ui.stage.StagePopupRadio(item.playing, f) },
-                    trailing = if (item.pinned) {
-                        { f -> tv.own.owntv.ui.stage.StagePopupCheck(true, f) }
-                    } else {
-                        null
-                    },
-                    onClick = { onDismiss(); if (!item.playing) sources.onUseNow(item.id) },
-                    onLongClick = { onDismiss(); sources.onAlwaysUse(if (item.pinned) null else item.id) },
-                )
-            }
-            item { tv.own.owntv.ui.stage.StagePopupDivider() }
-            item {
-                // Separate clear-pin action: no radio/chosen marker, so the playing source stays the
-                // only selected row.
-                tv.own.owntv.ui.stage.StagePopupOption(
-                    title = stringResource(R.string.settings_auto),
-                    modifier = if (focusIndex == autoIndex) Modifier.focusRequester(focus) else Modifier,
-                    onClick = { onDismiss(); sources.onAlwaysUse(null) },
+                    onClick = { onDismiss(); item.useNowOnClick()?.let(sources.onUseNow) },
                 )
             }
         }

@@ -23,7 +23,6 @@ class LiveChannelUiTest {
         provider: String? = null,
         catchup: Boolean = false,
         catchupDays: Int = 0,
-        pinned: Boolean = false,
     ) = LiveSource(
         sourceRowId = rowId,
         channelId = channelId,
@@ -35,7 +34,6 @@ class LiveChannelUiTest {
         remoteId = "remote-$rowId",
         catchup = catchup,
         catchupDays = catchupDays,
-        isPinned = pinned,
     )
 
     private fun row(vararg sources: LiveSource, categories: Set<Long> = setOf(7L)): LiveChannelRow {
@@ -132,7 +130,6 @@ class LiveChannelUiTest {
     private fun option(
         rowId: Long,
         playing: Boolean = false,
-        pinned: Boolean = false,
         enabled: Boolean = true,
     ) = LiveSourceOption(
         sourceRowId = rowId,
@@ -141,48 +138,40 @@ class LiveChannelUiTest {
         tags = emptyList(),
         catchup = false,
         catchupDays = 0,
-        pinned = pinned,
         remembered = false,
         playing = playing,
         enabled = enabled,
     )
 
     @Test
-    fun `single source never offers a choice, pin or auto row`() {
+    fun `single source never offers a choice or dialog`() {
         val only = option(101, playing = true)
-        val snapshot = LiveSourcesSnapshot(11L, "Sky Cinema", listOf(only), pinnedSourceRowId = null)
+        val snapshot = LiveSourcesSnapshot(11L, "Sky Cinema", listOf(only))
         assertFalse(snapshot.hasChoice)
         assertFalse(snapshot.sourcesAvailable)
-        assertFalse(snapshot.showAutoRow)
-        assertFalse(snapshot.canPinSource)
         assertTrue(only.selected)
         assertEquals(101L, snapshot.selectedSourceRowId)
     }
 
     @Test
-    fun `multi source selects only the playing row while pin stays a marker`() {
+    fun `multi source offers a choice and selects only the playing row`() {
         val playing = option(101, playing = true)
-        val pinned = option(102, pinned = true)
-        val snapshot = LiveSourcesSnapshot(11L, "Sky Cinema", listOf(playing, pinned), pinnedSourceRowId = 102L)
+        val other = option(102)
+        val snapshot = LiveSourcesSnapshot(11L, "Sky Cinema", listOf(playing, other))
         assertTrue(snapshot.hasChoice)
         assertTrue(snapshot.sourcesAvailable)
-        assertTrue(snapshot.showAutoRow)
-        assertTrue(snapshot.canPinSource)
         assertTrue(playing.selected)
-        assertFalse(pinned.selected)
+        assertFalse(other.selected)
         assertEquals(101L, snapshot.selectedSourceRowId)
-        assertTrue(pinned.pinned)
     }
 
     @Test
     fun `disabled sources do not create a real choice`() {
         val playing = option(101, playing = true)
         val disabled = option(102, enabled = false)
-        val snapshot = LiveSourcesSnapshot(11L, "Sky Cinema", listOf(playing, disabled), pinnedSourceRowId = null)
+        val snapshot = LiveSourcesSnapshot(11L, "Sky Cinema", listOf(playing, disabled))
         assertFalse(snapshot.hasChoice)
         assertFalse(snapshot.sourcesAvailable)
-        assertFalse(snapshot.showAutoRow)
-        assertFalse(snapshot.canPinSource)
         assertFalse(disabled.selected)
     }
 

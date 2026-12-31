@@ -2116,7 +2116,7 @@ fun OwnTVShell(
                     onToastOk = goalToast?.let { a -> { switchToMatch(a.match) } },
                     // The channel's other versions, read when the button is pressed; a pick is an
                     // ordinary tune, the same as picking it in the channel list. A single-source
-                    // channel has no choice to offer (and no meaningful pin), so the entry is absent.
+                    // channel has no choice to offer, so the entry is absent.
                     sources = previewChannel?.takeIf { isTunedLive && it.hasSourceChoice }?.let { ch ->
                         val catchupLabel = stringResource(R.string.content_catchup)
                         tv.own.owntv.player.HudSources(
@@ -2128,14 +2128,12 @@ fun OwnTVShell(
                                         title = item.label,
                                         subtitle = item.detail,
                                         value = marks.joinToString(" ").ifEmpty { null },
-                                        pinned = item.pinned,
                                         playing = item.playing,
                                         enabled = item.enabled,
                                     )
                                 }
                             },
                             onUseNow = { sourceRowId -> liveVm.useSourceNow(ch, sourceRowId) },
-                            onAlwaysUse = { sourceRowId -> liveVm.pinSource(ch, sourceRowId) },
                         )
                     },
                     modifier = Modifier.fillMaxSize(),

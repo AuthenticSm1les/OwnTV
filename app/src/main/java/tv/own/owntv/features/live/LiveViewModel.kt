@@ -2797,8 +2797,6 @@ class LiveViewModel(
     /** Sources dialog snapshot: every source row of the logical channel with selection state. */
     suspend fun sourcesSnapshot(channelId: Long, channelName: String, playingSourceRowId: Long?): LiveSourcesSnapshot? {
         val sources = logicalChannels.sources(channelId).ifEmpty { return null }
-        val prefs = logicalChannels.sourcePreferences(channelId)
-        val pinnedId = prefs?.pinnedSourceRowId
         val options = sources.map { source ->
             val title = source.sourceLabel
             val detail = source.providerName?.takeIf { it.isNotBlank() && it != title }
@@ -2810,33 +2808,17 @@ class LiveViewModel(
                 tags = source.qualityTags,
                 catchup = source.catchup,
                 catchupDays = source.catchupDays,
-                pinned = source.sourceRowId == pinnedId || source.isPinned,
                 remembered = source.isRememberedGood,
                 playing = source.sourceRowId == playingSourceRowId,
                 enabled = source.enabled,
             )
         }
-        return LiveSourcesSnapshot(channelId, channelName, options, pinnedId)
+        return LiveSourcesSnapshot(channelId, channelName, options)
     }
 
     /** "Use now": tune this logical channel from [sourceRowId] for this session. */
     fun useSourceNow(channel: LiveChannelRow, sourceRowId: Long) {
         tunePicked(channel, sourceRowId)
-    }
-
-    /** "Always use" (non-null) or "Automatic" (null) for this logical channel. */
-    fun pinSource(channel: LiveChannelRow, sourceRowId: Long?) {
-        viewModelScope.launch {
-            if (sourceRowId == null) channelAssignment.clearPin(channel.id)
-            else channelAssignment.pinSource(channel.id, sourceRowId)
-            val pid = currentProfileId()
-            if (pid != null && _previewChannel.value?.id == channel.id) {
-                withContext(Dispatchers.IO) { logicalChannels.channelRow(pid, channel.id) }?.let { fresh ->
-                    _previewChannel.value = fresh
-                }
-            }
-            bumpLogical()
-        }
     }
 
     /** Split one source into its own logical channel (Sources dialog). */
