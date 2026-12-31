@@ -32,7 +32,6 @@ import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.customize.placePinned
 import tv.own.owntv.core.database.dao.CategoryDao
 import tv.own.owntv.core.database.dao.ChannelDao
-import tv.own.owntv.core.database.dao.LogicalChannelDao
 import tv.own.owntv.core.database.dao.ContentOrderDao
 import tv.own.owntv.core.database.entity.ContentOrderEntity
 import tv.own.owntv.core.database.dao.CustomCategoryDao
@@ -81,7 +80,6 @@ class CustomizeViewModel(
     private val customCategoryDao: CustomCategoryDao,
     private val contentOrderDao: ContentOrderDao,
     private val customize: CustomizationStore,
-    private val logicalChannelDao: LogicalChannelDao,
     private val logicalChannels: LogicalChannelRepository,
     private val channelDao: ChannelDao,
 ) : ViewModel() {
@@ -402,8 +400,8 @@ class CustomizeViewModel(
                 if (CustomizeKeys.isCustom(key)) return false
                 if (key.startsWith(ChannelKeyResolver.LOGICAL_PREFIX)) {
                     logicalOwners[key]?.let { return it }
-                    val channel = logicalChannelDao.findByIdentityKey(key.removePrefix(ChannelKeyResolver.LOGICAL_PREFIX))
-                    val mine = channel != null && logicalChannels.sourceEntities(channel.id).any { it.sourceId in ids }
+                    val channelId = logicalChannels.findByIdentityKey(key.removePrefix(ChannelKeyResolver.LOGICAL_PREFIX))?.channelId
+                    val mine = channelId != null && logicalChannels.sourceEntities(channelId).any { it.sourceId in ids }
                     logicalOwners[key] = mine
                     return mine
                 }

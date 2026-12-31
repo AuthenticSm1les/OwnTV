@@ -1,20 +1,18 @@
 package tv.own.owntv.features.live
 
-import tv.own.owntv.core.database.entity.ChannelSourceEntity
 import tv.own.owntv.core.epg.EpgLogoStore
+import tv.own.owntv.core.live.LogicalTimeshiftTarget
 import tv.own.owntv.core.live.ProviderTags
 import tv.own.owntv.core.model.LiveChannelRef
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.LiveSource
 import tv.own.owntv.core.model.TunePlan
-import tv.own.owntv.core.model.toLegacyChannel
 
 /**
  * App-side view helpers for the full-split logical channel read model.
  *
- * The UI, Live list, zap list, favorites, history and tune requests use [LiveChannelRow] (one row per
- * logical channel) and its `channel.channelId` as the only identity. The display-only
- * [toDisplayChannel] adapter at the bottom remains for the not-yet-migrated Home hero cards.
+ * The UI, Live list, zap list, favorites, history, Home live heroes and tune requests use
+ * [LiveChannelRow] (one row per logical channel) and its `channel.channelId` as the only identity.
  */
 
 /** Logical channel id, the identity every Live action and tune request uses. */
@@ -65,6 +63,12 @@ val LiveChannelRow.displayLogoUrl: String?
  */
 internal fun LiveChannelRow.timeshiftRef(): LiveChannelRef =
     channel.copy(catchup = catchup, catchupDays = catchupDays)
+
+/** Logical channel id of a Core timeshift target (logical entity or ref). */
+internal fun LogicalTimeshiftTarget.channelId(): Long = when (this) {
+    is LogicalTimeshiftTarget.Entity -> channel.id
+    is LogicalTimeshiftTarget.Ref -> channel.channelId
+}
 
 /** True when any of the logical row's categories is currently sealed by a category lock. */
 fun LiveChannelRow.hasSealedCategory(sealedCategoryIds: Set<Long>): Boolean =
@@ -121,20 +125,3 @@ data class LiveSourcesSnapshot(
     val sources: List<LiveSourceOption>,
     val pinnedSourceRowId: Long?,
 )
-
-/**
- * Display-only source shape for the not-yet-migrated Home Hero cards: carries the logical id on
- * `id` so taps and lookups key on the logical channel. Built on Core's toLegacyChannel seam.
- */
-fun LiveChannelRow.toDisplayChannel(): ChannelSourceEntity =
-    channel.toLegacyChannel(source = primarySource).copy(
-        id = channel.channelId,
-        channelId = channel.channelId,
-        name = channel.name,
-        logoUrl = displayLogoUrl,
-        epgChannelId = epgChannelId ?: channel.epgChannelId,
-        number = channel.number,
-        categoryId = primaryCategoryId,
-        catchup = catchup,
-        catchupDays = catchupDays,
-    )

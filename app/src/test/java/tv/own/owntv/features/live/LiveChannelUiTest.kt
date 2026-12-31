@@ -4,13 +4,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tv.own.owntv.core.database.entity.LogicalChannelEntity
+import tv.own.owntv.core.live.LogicalTimeshiftTarget
 import tv.own.owntv.core.model.LiveChannelRef
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.LiveSource
 import tv.own.owntv.core.model.ResolvedLiveSource
 import tv.own.owntv.core.model.TunePlan
 
-/** Pure logical-channel UI helpers: identity, customization keys and the legacy source adapter seam. */
+/** Pure logical-channel UI helpers: identity, customization keys and logical timeshift targeting. */
 class LiveChannelUiTest {
 
     private fun source(
@@ -69,28 +71,6 @@ class LiveChannelUiTest {
     }
 
     @Test
-    fun `display channel keeps the logical identity and display metadata`() {
-        val r = row(source(101, playlist = 3), source(102, playlist = 4), categories = setOf(7L))
-        val display = r.toDisplayChannel()
-        assertEquals(11L, display.id)
-        assertEquals(11L, display.channelId)
-        assertEquals("Sky Cinema", display.name)
-        assertEquals(42, display.number)
-        assertEquals("http://example.test/101.ts", display.streamUrl)
-        assertEquals(7L, display.categoryId)
-    }
-
-    @Test
-    fun `display channel carries the widest archive across active sources`() {
-        val r = row(source(101, catchup = false), source(102, catchup = true, catchupDays = 7))
-        assertTrue(r.catchup)
-        assertEquals(7, r.catchupDays)
-        val display = r.toDisplayChannel()
-        assertTrue(display.catchup)
-        assertEquals(7, display.catchupDays)
-    }
-
-    @Test
     fun `display logo falls back from channel logo to primary source logo`() {
         val channelLogo = row(source(101)).copy(channel = row(source(101)).channel.copy(logoUrl = "https://logo/channel.png"))
         assertEquals("https://logo/channel.png", channelLogo.displayLogoUrl)
@@ -106,6 +86,16 @@ class LiveChannelUiTest {
         assertEquals(11L, ref.channelId)
         assertTrue(ref.catchup)
         assertEquals(7, ref.catchupDays)
+    }
+
+    @Test
+    fun `timeshift target exposes its logical channel id for refs and entities`() {
+        val ref = LiveChannelRef(channelId = 11L, identityKey = "n:sky cinema", name = "Sky Cinema")
+        assertEquals(11L, LogicalTimeshiftTarget.Ref(ref, source = null).channelId())
+        val entity = LogicalChannelEntity(
+            id = 12L, identityKey = "n:news", identityBase = "n:news", name = "News",
+        )
+        assertEquals(12L, LogicalTimeshiftTarget.Entity(entity, source = null).channelId())
     }
 
     @Test

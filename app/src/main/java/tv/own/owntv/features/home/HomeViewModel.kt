@@ -28,7 +28,6 @@ import tv.own.owntv.core.content.AdultCategoryClassifier
 import tv.own.owntv.core.customize.CustomizationStore
 import tv.own.owntv.core.customize.SectionCustomizations
 import tv.own.owntv.core.database.dao.CategoryDao
-import tv.own.owntv.core.database.dao.ChannelDao
 import tv.own.owntv.core.database.dao.MovieDao
 import tv.own.owntv.core.database.dao.ProfileDao
 import tv.own.owntv.core.database.dao.SeriesDao
@@ -137,7 +136,6 @@ class HomeViewModel(
     private val feed: HomeFeedReader,
     private val movieDao: MovieDao,
     private val seriesDao: SeriesDao,
-    private val channelDao: ChannelDao,
     private val categoryDao: CategoryDao,
     private val sourceDao: SourceDao,
     private val settings: SettingsRepository,
@@ -442,14 +440,7 @@ class HomeViewModel(
         val previous = _uiState.value
         val data = feed.load(profileId)
         val logicalLive = feed.loadLogicalLive(profileId)
-        val heroItems = withContext(Dispatchers.IO) {
-            data.heroItems.map { item ->
-                if (item is HeroItem.LiveHero) {
-                    val row = logicalChannels.channelRow(profileId, homeLogicalChannelId(item.channel))
-                    bindLogicalHero(item, row)
-                } else item
-            }
-        }
+        val heroItems = mergeHomeHeroes(data.heroItems, logicalLive.heroItems)
         _uiState.value = HomeUiState(
             trendingItems = data.trendingItems,
             activeTrendingIndex = previous.activeTrendingIndex
@@ -462,7 +453,7 @@ class HomeViewModel(
             activeHeroIndex = 0,
             continueMovies = data.continueMovies,
             continueSeries = data.continueSeries,
-            heroMetadata = previous.heroMetadata.filterKeys { key -> data.heroItems.any { it.homeKey == key } },
+            heroMetadata = previous.heroMetadata.filterKeys { key -> heroItems.any { it.homeKey == key } },
             recentLive = logicalLive.recentLive,
             favoriteLive = logicalLive.favoriteLive,
             favoriteMovies = data.favoriteMovies,
@@ -530,5 +521,22 @@ class HomeViewModel(
         val preferred = settings.activeProfileId.first()
         return if (preferred >= 0) profileDao.resolveExistingProfileId(preferred) else null
     }
-
 }
+
+/** Core's private hero cap; Home merges legacy VOD heroes with logical live heroes under the same cap. */
+private const val MAX_HOME_HERO_ITEMS = 10
+
+/**
+ * Home's hero list: Core's non-live heroes (movies/series) plus the logical live heroes, newest
+ * engagement first. Legacy live heroes from [fallbackHeroes] are dropped — the logical feed is the
+ * single live-hero source (logical id, selected source and row), so no synthetic source-row adapter
+ * is needed.
+ */
+internal fun mergeHomeHeroes(
+    fallbackHeroes: List<HeroItem>,
+    logicalLiveHeroes: List<HeroItem.LiveHero>,
+    limit: Int = MAX_HOME_HERO_ITEMS,
+): List<HeroItem> =
+    (fallbackHeroes.filterNot { it is HeroItem.LiveHero } + logicalLiveHeroes)
+        .sortedByDescending { it.lastEngagementAt }
+        .take(limit)

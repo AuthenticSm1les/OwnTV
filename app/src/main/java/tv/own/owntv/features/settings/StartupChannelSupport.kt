@@ -31,10 +31,6 @@ fun LiveChannelRow.toStartupChannelRef(): StartupChannelRef? {
     )
 }
 
-/** Whether this persisted startup reference carries full-split logical identity. */
-internal fun StartupChannelRef.hasLogicalIdentity(): Boolean =
-    channelId?.let { it > 0L } == true || !identityKey.isNullOrBlank()
-
 /**
  * Whether [this] stored startup reference points at [row]: logical channel id first, then identity
  * key, then the legacy source fields for references written before the full split.

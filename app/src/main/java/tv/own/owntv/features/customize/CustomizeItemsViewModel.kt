@@ -57,8 +57,13 @@ data class CustomizeItemRow(
     val itemId: Long,
     val originalName: String,
     val displayName: String,
+    /** Item-level hide only; category hides/seals are reported by [categoryHidden]/[sealed]. */
     val hidden: Boolean,
     val renamed: Boolean,
+    /** All of the LIVE row's categories are hidden (and none sealed). */
+    val categoryHidden: Boolean = false,
+    /** At least one of the LIVE row's categories (or its list) is behind a PIN lock. */
+    val sealed: Boolean = false,
     /** In this custom category because it follows the item's folder: it cannot be taken out by itself. */
     val fromLinkedFolder: Boolean = false,
 )
@@ -143,16 +148,9 @@ class CustomizeItemsViewModel(
         combine(ctx, _catInfo) { c, ci -> c to ci }
             .flatMapLatest { (c, ci) ->
                 if (c.profileId < 0 || ci == null) flowOf(tv.own.owntv.core.customize.SectionCustomizations())
-                // The linked folders come from the locked view: a sealed folder's items stay out here too.
-                else combine(customize.observe(c.profileId, ci.mediaType), customize.observeVisible(c.profileId, ci.mediaType)) { all, visible ->
-                    all.copy(
-                        hiddenCategories = visible.hiddenCategories,
-                        sealedCategories = visible.sealedCategories,
-                        sealHidden = visible.sealHidden,
-                        sealedCategoryIds = visible.sealedCategoryIds,
-                        linkedFolderIds = visible.linkedFolderIds,
-                    )
-                }
+                // observeVisible carries the lock view's sealed keys/ids and visible linked folders,
+                // so sealed folders stay out of counts/paging here too.
+                else customize.observeVisible(c.profileId, ci.mediaType)
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), tv.own.owntv.core.customize.SectionCustomizations())
 
@@ -373,7 +371,7 @@ class CustomizeItemsViewModel(
         cust: tv.own.owntv.core.customize.SectionCustomizations,
     ): CustomizeItemRow {
         if (entity is LogicalCustomizeRow) {
-            return logicalCustomizeItemRow(entity, ci.contextKey, ci.isCustom, cust)
+            return logicalCustomizeItemRow(entity, ci.contextKey, ci.isCustom)
         }
         val name: String
         val itemId: Long
@@ -482,8 +480,7 @@ class CustomizeItemsViewModel(
                         key = liveKey(ci),
                         alpha = false,
                     ).rows.map { entry ->
-                        val ch = entry.row.channel
-                        CustomizeKeys.logicalChannel(ch) to (ch.originalName ?: ch.name)
+                        CustomizeKeys.logicalChannel(entry.row.channel) to entry.baseName
                     }
                 ci.isCustom -> {
                     val folders = customizeForItems.value.foldersOf(ci.contextKey)
@@ -526,7 +523,6 @@ class CustomizeItemsViewModel(
                         profileId = c.profileId,
                         active = flowOf(c.active),
                         contextKey = id,
-                        excludedCategoryIds = flowOf(cust.sealedCategoryIds),
                     ).map { count ->
                         id to count
                     }

@@ -2,41 +2,34 @@ package tv.own.owntv.features.customize
 
 import tv.own.owntv.core.customize.ChannelKeyResolver
 import tv.own.owntv.core.customize.CustomizeKeys
-import tv.own.owntv.core.customize.SectionCustomizations
 import tv.own.owntv.core.live.LogicalCustomizeRow
-import tv.own.owntv.features.live.customizationKeys
 
 /**
  * Pure mapping from Core's logical customize snapshot row to one Customize items-screen row.
  *
  * - key is the stable logical `ch:<identityKey>`; itemId is the logical channel id.
- * - originalName is the provider's base name (`originalName`, falling back to the row name when
- *   Core has no base-name value — a Core gap: a renamed row with a null originalName falls back to
- *   the customized display name).
- * - displayName is the already-customized row name from the Core read model.
- * - hidden uses [LogicalCustomizeRow.hiddenKeys] (item-only hide keys) rather than
- *   [LogicalCustomizeRow.hidden], which also folds in hidden/sealed categories; the items screen
- *   must keep showing category-hidden rows and only mark item-level hides.
- * - renamed checks every logical/variant/legacy key this row answers to.
- * - fromLinkedFolder is scoped to the current custom category's linked folders, because Core's
- *   `linkedFolderIds` is the union of linked folders across all custom categories.
+ * - originalName is Core's base (provider/original) name, displayName is the customized name and
+ *   renamed is resolved by Core from those two values.
+ * - hidden is item-level only; categoryHidden and sealed are carried separately so the items screen
+ *   keeps listing category-hidden/sealed rows without treating them as item-hidden.
+ * - fromLinkedFolder asks Core whether the row follows the current custom category's linked folders.
  */
 fun logicalCustomizeItemRow(
     entry: LogicalCustomizeRow,
     contextKey: String,
     isCustomContext: Boolean,
-    cust: SectionCustomizations,
 ): CustomizeItemRow {
     val channel = entry.row.channel
     return CustomizeItemRow(
         key = CustomizeKeys.logicalChannel(channel),
         itemId = channel.channelId,
-        originalName = channel.originalName ?: channel.name,
-        displayName = channel.name,
-        hidden = entry.hiddenKeys.isNotEmpty(),
-        renamed = entry.row.customizationKeys().any { it in cust.itemNames },
-        fromLinkedFolder = isCustomContext &&
-            entry.linkedFolderIds.any { it in cust.foldersOf(contextKey).toSet() },
+        originalName = entry.baseName,
+        displayName = entry.displayName,
+        hidden = entry.hidden,
+        renamed = entry.renamed,
+        categoryHidden = entry.categoryHidden,
+        sealed = entry.sealed,
+        fromLinkedFolder = isCustomContext && entry.isLinkedInCustom(contextKey),
     )
 }
 

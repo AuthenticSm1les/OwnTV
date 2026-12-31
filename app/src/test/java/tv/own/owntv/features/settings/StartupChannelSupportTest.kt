@@ -112,6 +112,21 @@ class StartupChannelSupportTest {
     }
 
     @Test
+    fun `restored startup reference with removed source resolves by identity key`() {
+        // Core backup restore clears a sourceId whose playlist was removed but keeps the portable
+        // logical identity; the startup deep link must still resolve by identityKey, not the source.
+        val restored = StartupChannelRef(
+            sourceId = 0L, remoteId = "stream-42", name = "News HD", itemId = -1L,
+            channelId = null, identityKey = "n:news",
+        )
+        assertTrue(restored.matchesStartupRow(row()))
+        assertEquals(
+            LauncherDeepLink.Live(identityKey = "n:news"),
+            restored.toLogicalDeepLink(),
+        )
+    }
+
+    @Test
     fun `legacy startup reference maps to source based logical link and item fallback`() {
         val legacy = StartupChannelRef(sourceId = 7L, remoteId = "stream-42", name = "News HD", itemId = 501L)
         assertEquals(

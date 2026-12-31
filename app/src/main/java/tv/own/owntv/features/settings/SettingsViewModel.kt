@@ -170,11 +170,7 @@ class SettingsViewModel(
     /** Content counts (channels/movies/series) for a source — shown on each Playlists row. */
     fun contentCounts(sourceId: Long): kotlinx.coroutines.flow.Flow<SyncCounts> =
         catalogSyncScheduler.catalogueSettled(sourceId)
-            .map {
-                // ImportFinalizer counts legacy per-source channel rows; the UI shows logical channels.
-                val counts = importFinalizer.contentCounts(sourceId)
-                counts.copy(channels = logicalChannels.countForSource(sourceId))
-            }
+            .map { importFinalizer.contentCounts(sourceId) }
 
     fun syncState(sourceId: Long): kotlinx.coroutines.flow.Flow<CatalogSyncState> =
         catalogSyncScheduler.observeSync(sourceId)

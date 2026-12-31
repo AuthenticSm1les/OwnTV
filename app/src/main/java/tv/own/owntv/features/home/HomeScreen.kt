@@ -80,6 +80,7 @@ import org.koin.compose.koinInject
 import tv.own.owntv.R
 import tv.own.owntv.core.database.dao.TrendingDao
 import tv.own.owntv.core.model.LiveChannelRow
+import tv.own.owntv.features.live.displayLogoUrl
 import tv.own.owntv.features.live.id
 import tv.own.owntv.features.live.logoUrl
 import tv.own.owntv.features.live.name
@@ -88,6 +89,7 @@ import tv.own.owntv.core.database.entity.SeriesEntity
 import tv.own.owntv.core.database.entity.MetadataCacheEntity
 import tv.own.owntv.core.home.HeroItem
 import tv.own.owntv.core.home.TrendingHomeItem
+import tv.own.owntv.core.home.homeKey
 import tv.own.owntv.core.i18n.HorizontalDirection
 import tv.own.owntv.core.i18n.horizontalDirection
 import tv.own.owntv.core.launcher.LauncherContinuationItem
@@ -563,7 +565,7 @@ fun HomeScreen(
                                         when (item) {
                                             is HeroItem.MovieHero -> onPlayMovie(item.movie.id, item.positionMs)
                                             is HeroItem.SeriesHero -> onPlayEpisode(item.series.id, item.episode.id, item.positionMs)
-                                            is HeroItem.LiveHero -> onPlayChannel(item.channel.id, state.recentLive)
+                                            is HeroItem.LiveHero -> onPlayChannel(item.logicalChannel?.channelId ?: item.channel.id, state.recentLive)
                                         }
                                     },
                                     track = track,
@@ -844,12 +846,6 @@ private fun rowCanRender(row: HomeRow, state: HomeUiState, showHeroFallback: Boo
         HomeRow.HERO -> state.heroItems.isNotEmpty() || showHeroFallback
         else -> rowHasData(row, state, sportsCards)
     }
-
-private fun HeroItem.heroKey(): String = when (this) {
-    is HeroItem.MovieHero -> "movie:${movie.id}"
-    is HeroItem.SeriesHero -> "episode:${episode.id}"
-    is HeroItem.LiveHero -> "live:${channel.id}"
-}
 
 private fun trendingBackdrop(item: TrendingHomeItem): String? =
     MetadataImages.backdrop(item.snapshot.backdropPath, size = "w1280")
@@ -1217,7 +1213,7 @@ private fun KeepWatchingRow(
     // Focus goes with it: coming back from the player, Home focuses the first card before the row has
     // reordered, so focus stayed on that card wherever the reorder moved it, not on what was just watched.
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val firstKey = items.firstOrNull()?.heroKey()
+    val firstKey = items.firstOrNull()?.homeKey
     var rowHasFocus by remember { mutableStateOf(false) }
     LaunchedEffect(firstKey) {
         if (listState.firstVisibleItemIndex != 0) listState.scrollToItem(0)
@@ -1231,18 +1227,18 @@ private fun KeepWatchingRow(
             contentPadding = PaddingValues(start = start, end = 64.mpx),
             modifier = Modifier.onFocusChanged { rowHasFocus = it.hasFocus }.focusRestorer().focusGroup(),
         ) {
-            itemsIndexed(items, key = { _, item -> item.heroKey() }) { index, item ->
-                val meta = metadata[item.heroKey()]
+            itemsIndexed(items, key = { _, item -> item.homeKey }) { index, item ->
+                val meta = metadata[item.homeKey]
                 val still = when (item) {
                     is HeroItem.MovieHero -> homeStill(meta?.backdropUrl, item.movie.backdropUrl, item.movie.posterUrl, null)
                     is HeroItem.SeriesHero -> homeStill(meta?.backdropUrl, item.series.backdropUrl, item.series.posterUrl, null)
-                    is HeroItem.LiveHero -> homeStill(null, null, null, item.channel.logoUrl)
+                    is HeroItem.LiveHero -> homeStill(null, null, null, item.logicalRow?.displayLogoUrl ?: item.resolvedLogoUrl ?: item.channel.logoUrl)
                 }
                 StageStill(
                     title = when (item) {
                         is HeroItem.MovieHero -> item.item.title
                         is HeroItem.SeriesHero -> item.series.name
-                        is HeroItem.LiveHero -> item.channel.name
+                        is HeroItem.LiveHero -> item.logicalChannel?.name ?: item.channel.name
                     },
                     line = keepWatchingLine(item),
                     onClick = { onPlay(item) },

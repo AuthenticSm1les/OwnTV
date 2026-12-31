@@ -33,7 +33,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import tv.own.owntv.core.customize.SectionCustomizations
 import tv.own.owntv.core.database.dao.ChannelAssignmentDao
-import tv.own.owntv.core.database.dao.ChannelDao
 import tv.own.owntv.core.database.dao.LogicalChannelDao
 import tv.own.owntv.core.database.dao.EpgDao
 import tv.own.owntv.core.database.dao.ProfileDao
@@ -106,7 +105,6 @@ data class EpgUiState(
  */
 class EpgViewModel(
     private val settings: SettingsRepository,
-    private val channelDao: ChannelDao,
     private val epgDao: EpgDao,
     private val profileDao: ProfileDao,
     private val guideMatches: tv.own.owntv.core.epg.GuideMatches,
@@ -143,7 +141,11 @@ class EpgViewModel(
     private val guideCandidates = GuideCandidates(epgDao)
 
     /** The match scan itself — core's, so the television, the phone and the single-channel run agree. */
-    private val autoMatcher = EpgAutoMatcher(channelDao, guideCandidates, logicalChannelDao, channelAssignmentDao)
+    private val autoMatcher = EpgAutoMatcher(
+        guideCandidates = guideCandidates,
+        logicalChannels = logicalChannelDao,
+        channelAssignmentDao = channelAssignmentDao,
+    )
 
     private suspend fun logicalChannelOf(pid: Long, channel: LiveChannelRow): Pair<LogicalChannelEntity, LiveSource>? {
         val entity = logicalChannels.logicalEntity(channel.id) ?: return null

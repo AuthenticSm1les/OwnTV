@@ -255,32 +255,32 @@ val appModule = module {
     viewModelOf(::FolderSubtitleViewModel)
     viewModelOf(::DownloadsViewModel)
     viewModelOf(::RecordingsViewModel)
-    // 20 constructor parameters — spelled out like LiveViewModel, near the edge of what viewModelOf generates.
+    // 22 constructor parameters — spelled out with named arguments like SettingsViewModel so a
+    // reordered or added dependency is a compile error, never a silently swapped same-typed binding.
     viewModel {
         EpgViewModel(
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
+            settings = get(),
+            epgDao = get(),
+            profileDao = get(),
+            guideMatches = get(),
+            epgSourceStore = get(),
+            connectivity = get(),
+            customize = get(),
+            sourceDao = get(),
+            xtream = get(),
+            favoriteDao = get(),
+            userDataWriter = get(),
+            categoryDao = get(),
+            customCategoryDao = get(),
+            recordings = get(),
+            liveEpgReader = get(),
+            epgActivity = get(),
+            historyDao = get(),
+            reminderManager = get(),
+            archiveGuide = get(),
+            logicalChannels = get(),
+            logicalChannelDao = get(),
+            channelAssignmentDao = get(),
         )
     }
     viewModelOf(::CustomizeViewModel)

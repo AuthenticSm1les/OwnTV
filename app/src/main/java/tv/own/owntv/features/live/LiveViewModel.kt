@@ -92,6 +92,7 @@ import tv.own.owntv.player.LiveProgramme
 import tv.own.owntv.player.OwnTVPlayer
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.core.live.LiveTimeshift
+import tv.own.owntv.core.live.LogicalTimeshiftTarget
 import tv.own.owntv.core.live.LiveKey
 import tv.own.owntv.core.live.LiveBuiltIns
 import tv.own.owntv.core.live.liveLandingKey
@@ -556,12 +557,16 @@ class LiveViewModel(
             override val hasError: Boolean get() = player.error.value != null
             override val hasActiveStream: Boolean get() = player.hasActiveStream
         },
-        loadArchive = ::loadArchiveStream,
+        loadArchiveLogical = ::loadArchiveLogicalStream,
         onLiveEdge = { goToLive() },
         // A channel without catch-up rewinds into its own saved copy. Forwarded, because the
         // controller is built further down.
         local = object : LiveTimeshift.Local {
             override fun windowSec(ch: ChannelEntity): Int? = live.localRewind.windowSec(ch)
+            override fun windowSec(ch: LogicalChannelEntity, source: LiveSource?): Int? =
+                live.localRewind.windowSec(ch, source)
+            override fun windowSec(ch: LiveChannelRef, source: LiveSource?): Int? =
+                live.localRewind.windowSec(ch, source)
             override fun depthSec(): Int = live.localRewind.depthSec()
             override fun watchingWallMs(): Long? = live.localRewind.watchingWallMs()
             override fun liveEdgeWallMs(): Long? = live.localRewind.liveEdgeWallMs()
@@ -2540,25 +2545,35 @@ class LiveViewModel(
     val hudGoLive = tv.own.owntv.player.HudGoLive(live.behindLiveMs, leaveRewind = ::goToLive, jump = live::goToLive)
 
     /**
-     * Turn one point in [ch]'s archive into a playing stream — the "URL out" half of [LiveTimeshift],
-     * and the only part of a rewind that needs this view model's collaborators.
+     * Turn one point in a logical channel's archive into a playing stream — the "URL out" half of
+     * [LiveTimeshift], and the only part of a rewind that needs this view model's collaborators.
+     * [LogicalTimeshiftTarget] carries the logical channel/source directly; no synthetic source-row
+     * entity is built.
      *
      * Returns the instant the archive really starts at (on the minute for Xtream), or null when no
      * archive URL can be built, or when the user reached the live edge while it was being resolved.
      */
-    private suspend fun loadArchiveStream(ch: ChannelEntity, startMs: Long, offsetSec: Int): Long? {
+    private suspend fun loadArchiveLogicalStream(target: LogicalTimeshiftTarget, startMs: Long, offsetSec: Int): Long? {
         cancelPendingTunePlan()
         activeLogicalTuneChannelId = null
         val pid = ctx.value.profileId
-        val ownerId = ch.channelId ?: return null
-        val row = withContext(Dispatchers.IO) { logicalChannels.channelRow(pid, ownerId) } ?: return null
+        val row = withContext(Dispatchers.IO) { logicalChannels.channelRow(pid, target.channelId()) } ?: return null
         val chosen = planLive(row, preferCatchUp = true, catchupStartMs = startMs).chosen ?: run {
             _catchupUnavailable.tryEmit(Unit)
             return null
         }
         val sources = row.sources.ifEmpty { withContext(Dispatchers.IO) { logicalChannels.sources(row.id) } }
-        val archiveSource = sources.firstOrNull { it.sourceRowId == chosen.sourceRowId } ?: return null
-        val entity = logicalEntity(row) ?: return null
+        val targetSource = when (target) {
+            is LogicalTimeshiftTarget.Entity -> target.source
+            is LogicalTimeshiftTarget.Ref -> target.source
+        }
+        val archiveSource = sources.firstOrNull { it.sourceRowId == chosen.sourceRowId }
+            ?: targetSource
+            ?: return null
+        val entity = when (target) {
+            is LogicalTimeshiftTarget.Entity -> target.channel
+            is LogicalTimeshiftTarget.Ref -> logicalEntity(row) ?: return null
+        }
         val resolved = withContext(Dispatchers.IO) {
             val source = sourceById[archiveSource.sourceId] ?: sourceDao.getById(archiveSource.sourceId) ?: return@withContext null
             val tz = settings.resolveCatchupTimeZone(source)
