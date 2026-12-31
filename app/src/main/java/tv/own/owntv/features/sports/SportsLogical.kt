@@ -6,17 +6,12 @@ import tv.own.owntv.core.sports.LogicalGuideSportItem
 import tv.own.owntv.core.sports.LogicalWatchOption
 
 /**
- * The source binding a logical Sports option should tune: the option's [LogicalWatchOption.selectedSource]
- * first (Core's planner selection), then the first eligible source (optionally restricted to [sourceIds]).
- * Core's `eligibleSource()` still returns a disabled `selectedSource`, so this enabled-aware guard stays
- * at the App boundary until Core fixes it.
+ * The source binding a logical Sports option should tune. Core's [LogicalWatchOption.eligibleSource]
+ * prefers the planner's enabled [LogicalWatchOption.selectedSource] when it is still eligible, then
+ * falls back to the first matching enabled source (optionally restricted to [sourceIds]).
  */
-fun LogicalWatchOption.playbackSource(sourceIds: Set<Long> = emptySet()): LiveSource? {
-    fun matches(source: LiveSource) = sourceIds.isEmpty() || source.sourceId in sourceIds
-    val selected = selectedSource
-    if (selected != null && selected.enabled && matches(selected)) return selected
-    return eligibleSources.firstOrNull { matches(it) }
-}
+fun LogicalWatchOption.playbackSource(sourceIds: Set<Long> = emptySet()): LiveSource? =
+    eligibleSource(sourceIds)
 
 /** Concrete source row to request from Live's logical planner for this option. */
 fun LogicalWatchOption.playbackSourceRowId(sourceIds: Set<Long> = emptySet()): Long? =

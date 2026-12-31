@@ -91,15 +91,21 @@ class LiveChannelUiTest {
     }
 
     @Test
-    fun `logical entity adapter keeps logical id, epg and widest archive for core readers`() {
-        val r = row(source(101, catchup = false), source(102, catchup = true, catchupDays = 5))
-        val entity = r.toLogicalEntity()
-        assertEquals(11L, entity.id)
-        assertEquals("n:sky cinema", entity.identityKey)
-        assertEquals("Sky Cinema", entity.name)
-        assertEquals(42, entity.number)
-        assertTrue(entity.catchup)
-        assertEquals(5, entity.catchupDays)
+    fun `display logo falls back from channel logo to primary source logo`() {
+        val channelLogo = row(source(101)).copy(channel = row(source(101)).channel.copy(logoUrl = "https://logo/channel.png"))
+        assertEquals("https://logo/channel.png", channelLogo.displayLogoUrl)
+
+        val sourceLogo = row(source(101).copy(logoUrl = "https://logo/source.png"))
+        assertEquals("https://logo/source.png", sourceLogo.displayLogoUrl)
+    }
+
+    @Test
+    fun `timeshift ref carries the widest archive across active sources`() {
+        val r = row(source(101, catchup = false), source(102, catchup = true, catchupDays = 7))
+        val ref = r.timeshiftRef()
+        assertEquals(11L, ref.channelId)
+        assertTrue(ref.catchup)
+        assertEquals(7, ref.catchupDays)
     }
 
     @Test

@@ -1,12 +1,8 @@
 package tv.own.owntv.features.settings
 
-import tv.own.owntv.core.customize.CustomizationStore
-import tv.own.owntv.core.database.dao.LogicalChannelDao
 import tv.own.owntv.core.launcher.LauncherDeepLink
-import tv.own.owntv.core.launcher.LauncherLaunchResolver
-import tv.own.owntv.core.live.LogicalChannelRepository
+import tv.own.owntv.core.launcher.LauncherIntegrationRepository
 import tv.own.owntv.core.model.LiveChannelRow
-import tv.own.owntv.core.repository.ActiveProfileSources
 import tv.own.owntv.core.settings.StartupChannelRef
 import tv.own.owntv.features.live.primarySource
 
@@ -55,16 +51,16 @@ fun StartupChannelRef.matchesStartupRow(row: LiveChannelRow): Boolean {
 }
 
 /**
- * Core launcher link for this startup reference. Logical identity uses the logical id directly (the
- * identity key is resolved by the caller through LogicalChannelDao); legacy references fall back to
- * playlist + remote/name. Null when a logical identity is present but unresolved, or for an old
- * reference carrying only a source-row itemId (the caller's legacy LauncherLaunch fallback owns it).
+ * Core launcher link for this startup reference: identityKey first (with the logical id as itemId
+ * fallback), then logical channelId, then playlist source + remote/name for legacy references, then
+ * an old source-row itemId. Core's [LauncherIntegrationRepository.resolveLiveLogical] owns all
+ * lookup, visibility, kids and sealed-category checks.
  */
-internal fun StartupChannelRef.toLogicalDeepLink(identityChannelId: Long? = null): LauncherDeepLink.Live? {
-    if (hasLogicalIdentity()) {
-        val logicalId = channelId?.takeIf { it > 0L } ?: identityChannelId?.takeIf { it > 0L } ?: return null
-        return LauncherDeepLink.Live(itemId = logicalId)
-    }
+internal fun StartupChannelRef.toLogicalDeepLink(): LauncherDeepLink.Live? {
+    val key = identityKey?.takeIf { it.isNotBlank() }
+    val logicalId = channelId?.takeIf { it > 0L }
+    if (key != null) return LauncherDeepLink.Live(identityKey = key, itemId = logicalId)
+    if (logicalId != null) return LauncherDeepLink.Live(itemId = logicalId)
     if (sourceId > 0L && (!remoteId.isNullOrBlank() || name.isNotBlank())) {
         return LauncherDeepLink.Live(
             sourceId = sourceId,
@@ -72,82 +68,19 @@ internal fun StartupChannelRef.toLogicalDeepLink(identityChannelId: Long? = null
             name = name.takeIf { it.isNotBlank() },
         )
     }
+    if (itemId > 0L) return LauncherDeepLink.Live(itemId = itemId)
     return null
 }
 
-/** Legacy LauncherLaunch lookup order for old startup refs without full-split logical fields. */
-internal fun StartupChannelRef.legacyDeepLinks(): List<LauncherDeepLink.Live> = buildList {
-    if (sourceId > 0L) {
-        if (!remoteId.isNullOrBlank()) add(LauncherDeepLink.Live(sourceId = sourceId, remoteId = remoteId))
-        if (name.isNotBlank()) add(LauncherDeepLink.Live(sourceId = sourceId, name = name))
-        if (itemId > 0L) add(LauncherDeepLink.Live(sourceId = sourceId, itemId = itemId))
-    } else if (itemId > 0L) {
-        add(LauncherDeepLink.Live(itemId = itemId))
-    }
-}
-
-/** Result of aiming a launcher link at the full-split logical Live read model. */
-internal sealed interface StartupLiveResolution {
-    data class Playable(val channelId: Long) : StartupLiveResolution
-    /** The logical channel exists but is hidden/sealed for this profile, so nothing may play. */
-    data object Blocked : StartupLiveResolution
-    /** No logical channel matched; only old links without logical fields may try the legacy fallback. */
-    data object Unresolved : StartupLiveResolution
-}
-
-/** Core's [LauncherLaunchResolver.resolveLiveLogical] plus the App's profile visibility check. */
-internal suspend fun resolveLogicalLiveLink(
-    profileId: Long,
-    deepLink: LauncherDeepLink.Live,
-    launcherResolver: LauncherLaunchResolver,
-    logicalChannels: LogicalChannelRepository,
-    customize: CustomizationStore,
-    active: ActiveProfileSources,
-): StartupLiveResolution {
-    val ref = launcherResolver.resolveLiveLogical(profileId, deepLink)
-        ?: return if (deepLink.itemId?.let { it > 0L } == true) StartupLiveResolution.Blocked else StartupLiveResolution.Unresolved
-    val row = logicalChannels.channelRow(profileId, ref.channelId) ?: return StartupLiveResolution.Blocked
-    if (!logicalChannels.isVisible(profileId, active, ref.channelId)) return StartupLiveResolution.Blocked
-    if (row.categories.any { customize.sealsCategory(profileId, it) }) return StartupLiveResolution.Blocked
-    return StartupLiveResolution.Playable(ref.channelId)
-}
-
-/** Resolve a persisted startup reference through Core's logical link path first. */
+/**
+ * Resolve a persisted startup reference through Core's logical live launcher path. Null means the
+ * channel is missing, hidden, sealed or outside the active profile's playlists.
+ */
 internal suspend fun resolveStartupLogicalLive(
     profileId: Long,
     ref: StartupChannelRef,
-    launcherResolver: LauncherLaunchResolver,
-    logicalChannelDao: LogicalChannelDao,
-    logicalChannels: LogicalChannelRepository,
-    customize: CustomizationStore,
-    active: ActiveProfileSources,
-): StartupLiveResolution {
-    val identityId = ref.identityKey?.takeIf { it.isNotBlank() }
-        ?.let { logicalChannelDao.findByIdentityKey(it)?.id }
-    val deepLink = ref.toLogicalDeepLink(identityId)
-    if (deepLink == null) {
-        return if (ref.hasLogicalIdentity()) StartupLiveResolution.Blocked else StartupLiveResolution.Unresolved
-    }
-    val result = resolveLogicalLiveLink(profileId, deepLink, launcherResolver, logicalChannels, customize, active)
-    if (result is StartupLiveResolution.Unresolved && ref.hasLogicalIdentity()) return StartupLiveResolution.Blocked
-    return result
-}
-
-/**
- * Re-check a legacy-resolved source row against the logical profile visibility and sealed categories,
- * so an old link can never bypass a lock the logical path already enforces.
- */
-internal suspend fun validateLegacyLiveLaunch(
-    profileId: Long,
-    logicalChannelId: Long?,
-    fallbackChannelId: Long,
-    logicalChannels: LogicalChannelRepository,
-    customize: CustomizationStore,
-    active: ActiveProfileSources,
-): StartupLiveResolution {
-    if (logicalChannelId == null) return StartupLiveResolution.Playable(fallbackChannelId)
-    val row = logicalChannels.channelRow(profileId, logicalChannelId) ?: return StartupLiveResolution.Blocked
-    if (!logicalChannels.isVisible(profileId, active, logicalChannelId)) return StartupLiveResolution.Blocked
-    if (row.categories.any { customize.sealsCategory(profileId, it) }) return StartupLiveResolution.Blocked
-    return StartupLiveResolution.Playable(logicalChannelId)
+    launcherIntegrationRepository: LauncherIntegrationRepository,
+): Long? {
+    val link = ref.toLogicalDeepLink() ?: return null
+    return launcherIntegrationRepository.resolveLiveLogical(profileId, link)?.channelId
 }

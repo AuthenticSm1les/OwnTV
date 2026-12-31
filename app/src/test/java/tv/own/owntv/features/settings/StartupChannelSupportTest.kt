@@ -94,32 +94,36 @@ class StartupChannelSupportTest {
     }
 
     @Test
-    fun `logical startup deep link uses logical id from channelId or resolved identity key`() {
+    fun `logical startup deep link emits identity key first and logical id fallback`() {
         val ref = row().toStartupChannelRef()!!
-        assertEquals(LauncherDeepLink.Live(itemId = 88L), ref.toLogicalDeepLink())
-        val identityOnly = ref.copy(channelId = null)
-        assertEquals(LauncherDeepLink.Live(itemId = 88L), identityOnly.toLogicalDeepLink(identityChannelId = 88L))
-        assertNull(identityOnly.toLogicalDeepLink(identityChannelId = null))
+        assertEquals(
+            LauncherDeepLink.Live(identityKey = "n:news", itemId = 88L),
+            ref.toLogicalDeepLink(),
+        )
+        assertEquals(
+            LauncherDeepLink.Live(itemId = 88L),
+            ref.copy(identityKey = null).toLogicalDeepLink(),
+        )
+        assertEquals(
+            LauncherDeepLink.Live(identityKey = "n:news"),
+            ref.copy(channelId = null).toLogicalDeepLink(),
+        )
+        assertNull(ref.copy(channelId = null, identityKey = null, sourceId = 0L, itemId = -1L).toLogicalDeepLink())
     }
 
     @Test
-    fun `legacy startup reference maps to source based logical link and legacy fallback order`() {
+    fun `legacy startup reference maps to source based logical link and item fallback`() {
         val legacy = StartupChannelRef(sourceId = 7L, remoteId = "stream-42", name = "News HD", itemId = 501L)
         assertEquals(
             LauncherDeepLink.Live(sourceId = 7L, remoteId = "stream-42", name = "News HD"),
             legacy.toLogicalDeepLink(),
         )
+        val nameOnly = StartupChannelRef(sourceId = 7L, remoteId = null, name = "News HD", itemId = 501L)
         assertEquals(
-            listOf(
-                LauncherDeepLink.Live(sourceId = 7L, remoteId = "stream-42"),
-                LauncherDeepLink.Live(sourceId = 7L, name = "News HD"),
-                LauncherDeepLink.Live(sourceId = 7L, itemId = 501L),
-            ),
-            legacy.legacyDeepLinks(),
+            LauncherDeepLink.Live(sourceId = 7L, name = "News HD"),
+            nameOnly.toLogicalDeepLink(),
         )
         val itemOnly = StartupChannelRef(sourceId = 0L, remoteId = null, name = "News HD", itemId = 501L)
-        assertNull(itemOnly.toLogicalDeepLink())
-        assertEquals(listOf(LauncherDeepLink.Live(itemId = 501L)), itemOnly.legacyDeepLinks())
-        assertTrue(itemOnly.legacyDeepLinks().isNotEmpty())
+        assertEquals(LauncherDeepLink.Live(itemId = 501L), itemOnly.toLogicalDeepLink())
     }
 }

@@ -7,57 +7,124 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.customize.SectionCustomizations
-import tv.own.owntv.core.database.entity.ChannelSourceEntity
-import tv.own.owntv.core.database.entity.LogicalChannelEntity
+import tv.own.owntv.core.live.LogicalCustomizeRow
+import tv.own.owntv.core.live.LogicalCustomizeSnapshot
 import tv.own.owntv.core.model.LiveChannelRef
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.LiveSource
 
 class CustomizeLogicalKeysTest {
 
-    private fun row() = LiveChannelRow(
-        channel = LiveChannelRef(channelId = 88, identityKey = "n:news", name = "News"),
+    private fun liveRow(
+        channelId: Long = 88L,
+        identityKey: String = "n:news",
+        name: String = "News",
+        originalName: String? = "Provider News",
+    ) = LiveChannelRow(
+        channel = LiveChannelRef(
+            channelId = channelId,
+            identityKey = identityKey,
+            name = name,
+            originalName = originalName,
+        ),
         sources = listOf(
             LiveSource(
-                sourceRowId = 601, channelId = 88, sourceId = 5, name = "News HD",
+                sourceRowId = 601, channelId = channelId, sourceId = 5, name = "News HD",
                 remoteId = "r601", streamUrl = "http://x/601.ts",
             ),
         ),
     )
 
+    private fun entry(
+        row: LiveChannelRow = liveRow(),
+        hidden: Boolean = false,
+        hiddenKeys: List<String> = emptyList(),
+        linkedFolderIds: Set<Long> = emptySet(),
+    ) = LogicalCustomizeRow(
+        row = row,
+        hidden = hidden,
+        hiddenKeys = hiddenKeys,
+        linkedFolderIds = linkedFolderIds,
+    )
+
     @Test
-    fun `logical customization key wins and legacy source keys remain fallbacks`() {
-        val r = row()
-        val logicalKey = CustomizeKeys.logicalChannelKey("n:news")
-        val legacyKey = "5:r601"
-        assertEquals(logicalKey, logicalCustomizeKey(r))
-        assertEquals("ch:n:news", logicalKey)
-
-        val both = SectionCustomizations(
-            itemNames = mapOf(legacyKey to "Old name", logicalKey to "New name"),
-            hiddenItems = mapOf(legacyKey to "Old name"),
+    fun `logical customize row maps key id display original name and legacy rename`() {
+        val cust = SectionCustomizations(itemNames = mapOf("5:r601" to "Renamed"))
+        val mapped = logicalCustomizeItemRow(
+            entry(row = liveRow(name = "Renamed")),
+            contextKey = "custom:mine",
+            isCustomContext = true,
+            cust = cust,
         )
-        assertEquals("New name", both.logicalDisplayName(r))
-        assertTrue(both.logicalHidden(r))
-
-        val legacyOnly = SectionCustomizations(itemNames = mapOf(legacyKey to "Legacy name"))
-        assertEquals("Legacy name", legacyOnly.logicalDisplayName(r))
-        assertFalse(legacyOnly.logicalHidden(r))
-        assertEquals("News", SectionCustomizations().logicalDisplayName(r))
+        assertEquals(CustomizeKeys.logicalChannelKey("n:news"), mapped.key)
+        assertEquals("ch:n:news", mapped.key)
+        assertEquals(88L, mapped.itemId)
+        assertEquals("Provider News", mapped.originalName)
+        assertEquals("Renamed", mapped.displayName)
+        assertTrue(mapped.renamed)
+        assertFalse(mapped.hidden)
+        assertFalse(mapped.fromLinkedFolder)
     }
 
     @Test
-    fun `customize items display name uses provider original name as fallback and detects renames`() {
-        val r = row()
-        val renamed = SectionCustomizations(
-            itemNames = mapOf("5:r601" to "Legacy rename"),
-            hiddenItems = mapOf("v:5:r601" to "News HD"),
+    fun `item hidden state uses hidden keys only and not category-hidden flag`() {
+        val cust = SectionCustomizations(hiddenItems = mapOf("ch:n:news" to "News"))
+        val categoryHidden = logicalCustomizeItemRow(entry(hidden = true), "custom:mine", true, cust)
+        assertFalse(categoryHidden.hidden)
+        assertFalse(categoryHidden.renamed)
+
+        val itemHidden = logicalCustomizeItemRow(
+            entry(hidden = true, hiddenKeys = listOf("ch:n:news")),
+            "custom:mine",
+            true,
+            SectionCustomizations(),
         )
-        assertEquals("Legacy rename", renamed.logicalDisplayName(r, "News HD"))
-        assertTrue(renamed.logicalRenamed(r))
-        assertTrue(renamed.logicalHidden(r))
-        assertFalse(SectionCustomizations().logicalRenamed(r))
-        assertEquals("News HD", SectionCustomizations().logicalDisplayName(r, "News HD"))
+        assertTrue(itemHidden.hidden)
+    }
+
+    @Test
+    fun `original name falls back to row name when Core has no base name`() {
+        val mapped = logicalCustomizeItemRow(
+            entry(row = liveRow(name = "Customized", originalName = null)),
+            "5:cat",
+            false,
+            SectionCustomizations(),
+        )
+        assertEquals("Customized", mapped.originalName)
+        assertEquals("Customized", mapped.displayName)
+        assertEquals("ch:n:news", mapped.key)
+    }
+
+    @Test
+    fun `fromLinkedFolder is scoped to the current custom category folders`() {
+        val cust = SectionCustomizations(
+            linkedFolderIds = mapOf(
+                "custom:mine" to listOf(10L),
+                "custom:other" to listOf(20L),
+            ),
+        )
+        val shared = entry(linkedFolderIds = setOf(10L))
+        assertTrue(logicalCustomizeItemRow(shared, "custom:mine", isCustomContext = true, cust = cust).fromLinkedFolder)
+        assertFalse(logicalCustomizeItemRow(shared, "custom:other", isCustomContext = true, cust = cust).fromLinkedFolder)
+        assertFalse(logicalCustomizeItemRow(shared, "5:cat", isCustomContext = false, cust = cust).fromLinkedFolder)
+        assertFalse(
+            logicalCustomizeItemRow(entry(linkedFolderIds = setOf(99L)), "custom:mine", isCustomContext = true, cust = cust)
+                .fromLinkedFolder,
+        )
+    }
+
+    @Test
+    fun `snapshot rows map in snapshot order`() {
+        val snapshot = LogicalCustomizeSnapshot(
+            rows = listOf(
+                entry(row = liveRow(channelId = 3, identityKey = "n:three", name = "Three")),
+                entry(row = liveRow(channelId = 1, identityKey = "n:one", name = "One")),
+                entry(row = liveRow(channelId = 2, identityKey = "n:two", name = "Two")),
+            ),
+        )
+        val mapped = snapshot.rows.map { logicalCustomizeItemRow(it, "5:cat", false, SectionCustomizations()) }
+        assertEquals(listOf(3L, 1L, 2L), mapped.map { it.itemId })
+        assertEquals(listOf("ch:n:three", "ch:n:one", "ch:n:two"), mapped.map { it.key })
     }
 
     @Test
@@ -70,32 +137,5 @@ class CustomizeLogicalKeysTest {
         assertTrue(isCustomizationKeyOwnedBy("v:5:r601", setOf(5L)))
         assertFalse(isCustomizationKeyOwnedBy("v:5:r601", setOf(6L)))
         assertFalse(isCustomizationKeyOwnedBy("ch:n:news", setOf(5L)))
-    }
-
-    @Test
-    fun `manual positions keep moved rows at their slot and leave other rows in order`() {
-        val rows = listOf(1L, 2L, 3L, 4L)
-        val ordered = orderLogicalByManualPositions(rows, mapOf(3L to 0, 1L to 2)) { it }
-        assertEquals(listOf(3L, 2L, 1L, 4L), ordered)
-        assertEquals(rows, orderLogicalByManualPositions(rows, emptyMap()) { it })
-    }
-
-    @Test
-    fun `logical channel deletion keys include ch key and source variant and legacy aliases`() {
-        val channel = LogicalChannelEntity(id = 88, identityKey = "n:news", identityBase = "n:news", name = "News")
-        val sources = listOf(
-            ChannelSourceEntity(
-                id = 601, channelId = 88, sourceId = 5, name = "News HD",
-                remoteId = "r601", streamUrl = "http://x/601.ts",
-            ),
-            ChannelSourceEntity(
-                id = 602, channelId = 88, sourceId = 6, name = "News Alt",
-                remoteId = null, streamUrl = "http://x/602.ts",
-            ),
-        )
-        assertEquals(
-            setOf("ch:n:news", "5:r601", "v:5:r601", "6:News Alt", "v:6:News Alt"),
-            logicalChannelCustomizationKeys(channel, sources),
-        )
     }
 }

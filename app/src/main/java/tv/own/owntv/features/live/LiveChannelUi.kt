@@ -1,10 +1,9 @@
 package tv.own.owntv.features.live
 
 import tv.own.owntv.core.database.entity.ChannelSourceEntity
-import tv.own.owntv.core.database.entity.LogicalChannelEntity
 import tv.own.owntv.core.epg.EpgLogoStore
 import tv.own.owntv.core.live.ProviderTags
-import tv.own.owntv.core.live.toChannelSourceEntity
+import tv.own.owntv.core.model.LiveChannelRef
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.LiveSource
 import tv.own.owntv.core.model.TunePlan
@@ -14,10 +13,8 @@ import tv.own.owntv.core.model.toLegacyChannel
  * App-side view helpers for the full-split logical channel read model.
  *
  * The UI, Live list, zap list, favorites, history and tune requests use [LiveChannelRow] (one row per
- * logical channel) and its `channel.channelId` as the only identity. Player-core's tune controller and
- * the not-yet-migrated Guide/recordings helpers still accept source-row `ChannelSourceEntity` shapes;
- * the adapters at the bottom of this file are the single boundary where a logical row is narrowed to
- * its chosen source for those legacy seams.
+ * logical channel) and its `channel.channelId` as the only identity. The display-only
+ * [toDisplayChannel] adapter at the bottom remains for the not-yet-migrated Home hero cards.
  */
 
 /** Logical channel id, the identity every Live action and tune request uses. */
@@ -57,17 +54,17 @@ internal fun previewSourceRowId(plan: TunePlan): Long? =
 
 /**
  * Logo for display: the active guide feed's icon for the resolved logical EPG binding, else the
- * channel's logo. Core's EpgLogoStore still takes a LogicalChannelEntity + source rows, so this
- * builds the lightweight logical view on demand (report: Core lacks a LiveChannelRow overload).
+ * channel's logo, else the selected source's logo.
  */
 val LiveChannelRow.displayLogoUrl: String?
-    get() {
-        val epgIcon = EpgLogoStore.iconFor(
-            toLogicalEntity(),
-            sources.map { it.toChannelSourceEntity() },
-        )
-        return epgIcon ?: channel.logoUrl ?: primarySource?.logoUrl
-    }
+    get() = EpgLogoStore.iconFor(this) ?: channel.logoUrl ?: primarySource?.logoUrl
+
+/**
+ * Logical ref for Core's LiveTimeshift overloads carrying the row's aggregate archive capability.
+ * Passing no source preserves the row-wide catch-up window across active sources.
+ */
+internal fun LiveChannelRow.timeshiftRef(): LiveChannelRef =
+    channel.copy(catchup = catchup, catchupDays = catchupDays)
 
 /** True when any of the logical row's categories is currently sealed by a category lock. */
 fun LiveChannelRow.hasSealedCategory(sealedCategoryIds: Set<Long>): Boolean =
@@ -141,20 +138,3 @@ fun LiveChannelRow.toDisplayChannel(): ChannelSourceEntity =
         catchup = catchup,
         catchupDays = catchupDays,
     )
-
-/** Convert a resolved source back to a logical-channel entity for the Core logical guide/archive APIs. */
-fun LiveChannelRow.toLogicalEntity(): LogicalChannelEntity = LogicalChannelEntity(
-    id = channel.channelId,
-    identityKey = channel.identityKey,
-    identityBase = "",
-    name = channel.name,
-    originalName = channel.originalName,
-    logoUrl = channel.logoUrl,
-    epgChannelId = epgChannelId ?: channel.epgChannelId,
-    number = channel.number,
-    sortOrder = channel.sortOrder,
-    primarySourceId = channel.primarySourceId,
-    preferredSourceId = channel.preferredSourceId,
-    catchup = catchup,
-    catchupDays = catchupDays,
-)

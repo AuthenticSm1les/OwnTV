@@ -31,13 +31,13 @@ import tv.own.owntv.core.customize.CustomizationStore
 import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.customize.placePinned
 import tv.own.owntv.core.database.dao.CategoryDao
-import tv.own.owntv.core.database.dao.ChannelAssignmentDao
 import tv.own.owntv.core.database.dao.ChannelDao
 import tv.own.owntv.core.database.dao.LogicalChannelDao
 import tv.own.owntv.core.database.dao.ContentOrderDao
 import tv.own.owntv.core.database.entity.ContentOrderEntity
 import tv.own.owntv.core.database.dao.CustomCategoryDao
 import tv.own.owntv.core.database.dao.SourceDao
+import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.model.MediaType
 import tv.own.owntv.core.repository.ActiveProfileSources
 import tv.own.owntv.core.repository.activeProfileSources
@@ -82,7 +82,7 @@ class CustomizeViewModel(
     private val contentOrderDao: ContentOrderDao,
     private val customize: CustomizationStore,
     private val logicalChannelDao: LogicalChannelDao,
-    private val channelAssignmentDao: ChannelAssignmentDao,
+    private val logicalChannels: LogicalChannelRepository,
     private val channelDao: ChannelDao,
 ) : ViewModel() {
 
@@ -238,7 +238,7 @@ class CustomizeViewModel(
                 val row = if (sourceId != null && tail.isNotEmpty()) {
                     channelDao.findByRemote(sourceId, tail) ?: channelDao.findByName(sourceId, tail)
                 } else null
-                val logical = row?.channelId?.let { logicalChannelDao.getById(it) }
+                val logical = row?.channelId?.let { logicalChannels.logicalEntity(it) }
                 logical?.let { CustomizeKeys.logicalChannel(it) } ?: key
             }
         }
@@ -360,16 +360,10 @@ class CustomizeViewModel(
         viewModelScope.launch {
             val type = _section.value
             // Capture stable member keys first so deleting a destination restores any provider
-            // origins those items left when they were moved here. LIVE membership stores logical
-            // channel ids, so resolve them to `ch:` + source variant/legacy keys.
+            // origins those items left when they were moved here. Core's LIVE member key helper
+            // returns `ch:` plus source variant/legacy/alias keys.
             val formerMemberKeys = if (type == MediaType.LIVE) {
-                // Core's logical customCategoryMemberKeys only returns `ch:` keys, not the legacy
-                // source/variant aliases stored for moved-out origins; expand the logical ids here.
-                val memberIds = logicalChannelDao.customCategoryMemberIds(pid, row.key)
-                memberIds.chunked(500).flatMap { logicalChannelDao.findByIds(it) }
-                    .flatMapTo(HashSet()) { ch ->
-                        logicalChannelCustomizationKeys(ch, channelAssignmentDao.sourcesForChannel(ch.id))
-                    }
+                logicalChannels.customCategoryMemberKeysWithAliases(pid, row.key).toSet()
             } else {
                 customCategoryDao.stableItemKeys(pid, row.key).toSet()
             }
@@ -409,7 +403,7 @@ class CustomizeViewModel(
                 if (key.startsWith(ChannelKeyResolver.LOGICAL_PREFIX)) {
                     logicalOwners[key]?.let { return it }
                     val channel = logicalChannelDao.findByIdentityKey(key.removePrefix(ChannelKeyResolver.LOGICAL_PREFIX))
-                    val mine = channel != null && channelAssignmentDao.sourcesForChannel(channel.id).any { it.sourceId in ids }
+                    val mine = channel != null && logicalChannels.sourceEntities(channel.id).any { it.sourceId in ids }
                     logicalOwners[key] = mine
                     return mine
                 }

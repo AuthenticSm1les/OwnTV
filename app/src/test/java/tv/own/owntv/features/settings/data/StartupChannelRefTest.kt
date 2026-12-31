@@ -35,6 +35,20 @@ class StartupChannelRefTest {
     }
 
     @Test
+    fun `identity-only logical channel reference survives settings serialization`() {
+        val original = StartupChannelRef(
+            sourceId = 0L,
+            remoteId = null,
+            name = "News HD",
+            itemId = -1L,
+            channelId = null,
+            identityKey = "n:news",
+        )
+
+        assertEquals(original, StartupChannelRef.fromJson(original.toJson().toString()))
+    }
+
+    @Test
     fun `invalid startup channel reference is ignored`() {
         assertNull(StartupChannelRef.fromJson(null))
         assertNull(StartupChannelRef.fromJson("{}"))

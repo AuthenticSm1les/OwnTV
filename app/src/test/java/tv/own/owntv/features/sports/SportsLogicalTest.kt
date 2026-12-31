@@ -65,8 +65,10 @@ class SportsLogicalTest {
     fun `playback source falls back to an eligible source when none is selected or selected is disabled`() {
         val first = source(rowId = 301, sourceId = 6)
         val disabled = source(rowId = 303, sourceId = 8, enabled = false)
+        val stale = source(rowId = 999, sourceId = 9)
         assertEquals(301L, option(selected = null, sources = listOf(first)).playbackSourceRowId())
         assertEquals(301L, option(selected = disabled, sources = listOf(first, disabled)).playbackSourceRowId())
+        assertEquals(301L, option(selected = stale, sources = listOf(first)).playbackSourceRowId())
     }
 
     @Test

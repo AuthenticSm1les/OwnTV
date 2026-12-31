@@ -8,12 +8,10 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.PagingSource
-import androidx.paging.PagingState
 import androidx.paging.asItemSnapshotListFlow
 import androidx.paging.cachedIn
 import androidx.paging.filter
 import androidx.paging.map
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,7 +27,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import tv.own.owntv.core.categorylock.lockAwareCountsByContexts
 import tv.own.owntv.core.content.listMovies
 import tv.own.owntv.core.content.listSeries
@@ -41,25 +38,18 @@ import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.customize.MoveKind
 import tv.own.owntv.core.customize.SpanSelector
 import tv.own.owntv.core.customize.moveBlock
-import tv.own.owntv.core.database.dao.ChannelAssignmentDao
 import tv.own.owntv.core.database.dao.ContentOrderDao
 import tv.own.owntv.core.database.dao.CustomCategoryDao
-import tv.own.owntv.core.database.dao.LogicalChannelDao
 import tv.own.owntv.core.database.dao.MovieDao
 import tv.own.owntv.core.database.dao.SeriesDao
 import tv.own.owntv.core.database.dao.SourceDao
-import tv.own.owntv.core.database.entity.LogicalChannelEntity
-import tv.own.owntv.core.live.ChannelSourceReader
 import tv.own.owntv.core.live.LiveKey
 import tv.own.owntv.core.live.LogicalChannelRepository
-import tv.own.owntv.core.model.LiveChannelRef
-import tv.own.owntv.core.model.LiveChannelRow
-import tv.own.owntv.core.model.LiveSource
+import tv.own.owntv.core.live.LogicalCustomizeRow
 import tv.own.owntv.core.model.MediaType
 import tv.own.owntv.core.repository.ActiveProfileSources
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SettingsRepository
-import tv.own.owntv.features.live.id
 
 /** One item row in the Customize items screen. */
 data class CustomizeItemRow(
@@ -90,10 +80,7 @@ class CustomizeItemsViewModel(
     private val customCategoryDao: CustomCategoryDao,
     private val customize: CustomizationStore,
     private val userDataWriter: tv.own.owntv.core.backup.UserDataWriter,
-    private val logicalChannelDao: LogicalChannelDao,
-    private val channelAssignmentDao: ChannelAssignmentDao,
     private val logicalChannels: LogicalChannelRepository,
-    private val channelSourceReader: ChannelSourceReader,
 ) : ViewModel() {
 
     private data class Ctx(
@@ -158,7 +145,13 @@ class CustomizeItemsViewModel(
                 if (c.profileId < 0 || ci == null) flowOf(tv.own.owntv.core.customize.SectionCustomizations())
                 // The linked folders come from the locked view: a sealed folder's items stay out here too.
                 else combine(customize.observe(c.profileId, ci.mediaType), customize.observeVisible(c.profileId, ci.mediaType)) { all, visible ->
-                    all.copy(linkedFolderIds = visible.linkedFolderIds)
+                    all.copy(
+                        hiddenCategories = visible.hiddenCategories,
+                        sealedCategories = visible.sealedCategories,
+                        sealHidden = visible.sealHidden,
+                        sealedCategoryIds = visible.sealedCategoryIds,
+                        linkedFolderIds = visible.linkedFolderIds,
+                    )
                 }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), tv.own.owntv.core.customize.SectionCustomizations())
@@ -242,7 +235,12 @@ class CustomizeItemsViewModel(
         val pid = ctx.value.profileId
         if (pid < 0) return null
         if (ci.mediaType == MediaType.LIVE) {
-            return liveOrderedEntities(ci).map { it.id to CustomizeKeys.logicalChannel(it) }
+            return logicalChannels.customizeSnapshot(
+                profileId = pid,
+                active = ctx.value.active,
+                key = liveKey(ci),
+                alpha = false,
+            ).rows.map { it.row.channel.channelId to CustomizeKeys.logicalChannel(it.row.channel) }
         }
         if (ci.isCustom) {
             val folders = customizeForItems.value.foldersOf(ci.contextKey)
@@ -328,128 +326,21 @@ class CustomizeItemsViewModel(
 
     // --- Logical LIVE read/paging helpers ---------------------------------------------------------
 
-    /** A logical channel with its source rows and category union, shaped for Customize (hidden rows included). */
-    private data class LogicalLiveEntry(
-        val entity: LogicalChannelEntity,
-        val sources: List<LiveSource>,
-        val categories: Set<Long>,
-    ) {
-        fun toRow(): LiveChannelRow = LiveChannelRow(
-            channel = LiveChannelRef(
-                channelId = entity.id,
-                identityKey = entity.identityKey,
-                name = entity.name,
-                originalName = entity.originalName,
-                number = entity.number,
-                logoUrl = entity.logoUrl,
-                epgChannelId = entity.epgChannelId,
-                sortOrder = entity.sortOrder,
-                sourceCount = sources.count { it.enabled },
-                primarySourceId = entity.primarySourceId,
-                preferredSourceId = entity.preferredSourceId,
-                catchup = entity.catchup,
-                catchupDays = entity.catchupDays,
-            ),
-            sources = sources,
-            categories = categories,
-        )
-    }
-
-    private suspend fun <T : Any> PagingSource<Int, T>.fetchAll(): List<T> {
-        val out = ArrayList<T>()
-        var key: Int? = 0
-        var guard = 0
-        while (key != null && guard++ < 200) {
-            val result = load(PagingSource.LoadParams.Refresh(key, 1000, false))
-            val page = result as? PagingSource.LoadResult.Page<Int, T> ?: break
-            out += page.data
-            val next = page.nextKey
-            if (next == null || next == key) break
-            key = next
-        }
-        return out
-    }
-
-    /**
-     * All logical channels of the category in Customize display order, INCLUDING hidden ones.
-     * Provider folders read LogicalChannelDao.pagingByCategory (logical membership); custom categories
-     * read direct logical member ids through LogicalChannelRepository then linked provider folders;
-     * manual content_order positions are applied on top. Active-playlist scope follows
-     * [CatInfo.sourceIds]. Core still lacks a full logical customize snapshot (hidden rows, linked
-     * folders and membership/manual order in one API), so this App path keeps that ordering.
-     */
-    private suspend fun liveOrderedEntities(ci: CatInfo): List<LogicalChannelEntity> = withContext(Dispatchers.IO) {
-        val pid = ctx.value.profileId
-        if (pid < 0) return@withContext emptyList()
-        val folders = customizeForItems.value.foldersOf(ci.contextKey)
-        val ordered: List<LogicalChannelEntity> = if (ci.isCustom) {
-            val directIds = logicalChannels.customCategoryMemberIds(pid, ci.contextKey).distinct()
-            val directById = if (directIds.isEmpty()) emptyMap() else {
-                directIds.chunked(500).flatMap { logicalChannelDao.findByIds(it) }.associateBy { it.id }
-            }
-            val direct = directIds.mapNotNull { directById[it] }
-            val linked = folders.flatMap { folder -> logicalChannelDao.pagingByCategory(folder).fetchAll() }
-            val seen = HashSet<Long>()
-            (direct + linked).filter { seen.add(it.id) }
-        } else {
-            val categoryId = ci.categoryId ?: return@withContext emptyList()
-            logicalChannelDao.pagingByCategory(categoryId).fetchAll()
-        }
-        val activeIds = ci.sourceIds.toSet()
-        val inScope = if (activeIds.isEmpty()) ordered else {
-            val sourcesByChannel = ordered.map { it.id }.chunked(500)
-                .flatMap { channelAssignmentDao.sourcesForChannels(it) }
-                .groupBy { it.channelId }
-            ordered.filter { entity -> sourcesByChannel[entity.id].orEmpty().any { it.sourceId in activeIds } }
-        }
-        val positions = logicalChannelDao.contentOrderPositions(pid, ci.contextKey).associate { it.itemId to it.position }
-        orderLogicalByManualPositions(inScope, positions) { it.id }
-    }
-
-    private suspend fun buildLiveEntries(entities: List<LogicalChannelEntity>): List<LogicalLiveEntry> {
-        if (entities.isEmpty()) return emptyList()
-        val ids = entities.map { it.id }.distinct()
-        val sourcesById = channelSourceReader.sourcesForChannels(ids)
-        val linksById = logicalChannelDao.categoryLinks(ids).groupBy({ it.channelId }, { it.categoryId })
-        return entities.map { entity ->
-            LogicalLiveEntry(
-                entity = entity,
-                sources = sourcesById[entity.id].orEmpty(),
-                categories = linksById[entity.id].orEmpty().toSet(),
-            )
-        }
-    }
-
-    private fun livePagingSource(info: CatInfo): PagingSource<Int, Any> {
-        val profileId = ctx.value.profileId
-        return object : PagingSource<Int, Any>() {
-            private var cached: List<LogicalLiveEntry>? = null
-
-            override suspend fun load(params: PagingSource.LoadParams<Int>): PagingSource.LoadResult<Int, Any> {
-                val offset = params.key ?: 0
-                return try {
-                    val all = cached ?: if (profileId < 0) emptyList() else {
-                        buildLiveEntries(liveOrderedEntities(info)).also { cached = it }
-                    }
-                    val page = all.drop(offset).take(params.loadSize)
-                    PagingSource.LoadResult.Page(
-                        data = page,
-                        prevKey = if (offset > 0) (offset - params.loadSize).coerceAtLeast(0) else null,
-                        nextKey = if (offset + page.size < all.size) offset + page.size else null,
-                    )
-                } catch (e: Exception) {
-                    PagingSource.LoadResult.Error(e)
-                }
-            }
-
-            override fun getRefreshKey(state: PagingState<Int, Any>): Int? = null
-        }
-    }
+    /** Category key for Core's logical customize snapshot/paging: custom id or provider folder id. */
+    private fun liveKey(ci: CatInfo): LiveKey? =
+        if (ci.isCustom) LiveKey.Custom(ci.contextKey) else ci.categoryId?.let { LiveKey.Folder(it) }
 
     /** Returns the right Room PagingSource for this media type, with or without manual-order join.
      *  LIVE uses the logical helper; custom movie/series categories take the membership join. */
     private fun pagingSource(categoryId: Long?, info: CatInfo, ordered: Boolean): PagingSource<Int, *> {
-        if (info.mediaType == MediaType.LIVE) return livePagingSource(info)
+        if (info.mediaType == MediaType.LIVE) {
+            return logicalChannels.customizePaging(
+                profileId = ctx.value.profileId,
+                active = ctx.value.active,
+                key = liveKey(info),
+                alpha = false,
+            )
+        }
         if (info.isCustom) {
             val folders = customizeForItems.value.foldersOf(info.contextKey)
             return when (info.mediaType) {
@@ -481,18 +372,8 @@ class CustomizeItemsViewModel(
         ci: CatInfo,
         cust: tv.own.owntv.core.customize.SectionCustomizations,
     ): CustomizeItemRow {
-        if (entity is LogicalLiveEntry) {
-            val row = entity.toRow()
-            val name = entity.entity.name
-            return CustomizeItemRow(
-                key = logicalCustomizeKey(row),
-                itemId = row.id,
-                originalName = name,
-                displayName = cust.logicalDisplayName(row, name),
-                hidden = cust.logicalHidden(row),
-                renamed = cust.logicalRenamed(row),
-                fromLinkedFolder = ci.isCustom && cust.foldersOf(ci.contextKey).any { it in row.categories },
-            )
+        if (entity is LogicalCustomizeRow) {
+            return logicalCustomizeItemRow(entity, ci.contextKey, ci.isCustom, cust)
         }
         val name: String
         val itemId: Long
@@ -595,7 +476,15 @@ class CustomizeItemsViewModel(
         viewModelScope.launch {
             val entries: List<Pair<String, String>> = when {
                 ci.mediaType == MediaType.LIVE ->
-                    liveOrderedEntities(ci).map { CustomizeKeys.logicalChannel(it) to it.name }
+                    logicalChannels.customizeSnapshot(
+                        profileId = pid,
+                        active = ctx.value.active,
+                        key = liveKey(ci),
+                        alpha = false,
+                    ).rows.map { entry ->
+                        val ch = entry.row.channel
+                        CustomizeKeys.logicalChannel(ch) to (ch.originalName ?: ch.name)
+                    }
                 ci.isCustom -> {
                     val folders = customizeForItems.value.foldersOf(ci.contextKey)
                     when (ci.mediaType) {
@@ -633,7 +522,12 @@ class CustomizeItemsViewModel(
             if (targets.isEmpty()) flowOf(emptyList())
             else if (ci.mediaType == MediaType.LIVE) {
                 val flows = targets.map { id ->
-                    logicalChannels.observeCustomCategoryCount(c.profileId, flowOf(c.active), id).map { count ->
+                    logicalChannels.observeCustomCategoryCount(
+                        profileId = c.profileId,
+                        active = flowOf(c.active),
+                        contextKey = id,
+                        excludedCategoryIds = flowOf(cust.sealedCategoryIds),
+                    ).map { count ->
                         id to count
                     }
                 }

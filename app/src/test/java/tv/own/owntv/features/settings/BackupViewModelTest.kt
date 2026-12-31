@@ -7,16 +7,10 @@ import tv.own.owntv.core.backup.BackupManager
 class BackupViewModelTest {
 
     @Test
-    fun `backup too new maps to typed state with file and supported versions`() {
+    fun `backup too new maps to typed state`() {
         val error = BackupManager.BackupTooNewException(fileVersion = 40, supportedVersion = 32)
-        assertEquals(
-            BackupViewModel.State.TooNew(fileVersion = 40, supportedVersion = 32),
-            backupFailureState(error, BackupError.READ),
-        )
-        assertEquals(
-            BackupViewModel.State.TooNew(fileVersion = 40, supportedVersion = 32),
-            backupFailureState(error, BackupError.IMPORT),
-        )
+        assertEquals(BackupViewModel.State.TooNew, backupFailureState(error, BackupError.READ))
+        assertEquals(BackupViewModel.State.TooNew, backupFailureState(error, BackupError.IMPORT))
     }
 
     @Test

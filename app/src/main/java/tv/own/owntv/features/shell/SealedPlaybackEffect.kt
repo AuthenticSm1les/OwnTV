@@ -18,17 +18,15 @@ import tv.own.owntv.player.MultiviewTile
 import tv.own.owntv.player.OwnTVPlayer
 
 /**
- * Per-tile category sets for the sealed-playback guard: logical tiles use the full remembered set
- * (falling back to the legacy source category), legacy tiles use their single source category.
+ * Per-tile category sets for the sealed-playback guard: every filled logical tile uses the full
+ * remembered logical category set. Tiles without a logical channel ref (empty tiles) contribute
+ * nothing; the legacy `tile.channel` bridge is not consulted.
  */
 internal fun tileCategorySets(
     tiles: List<MultiviewTile>,
     categoriesOf: (Long) -> Set<Long>,
 ): List<Set<Long>> = tiles.map { tile ->
-    val logicalId = tile.channelRef?.channelId
-    val logical = logicalId?.let(categoriesOf).orEmpty()
-    if (logicalId != null) logical.ifEmpty { setOfNotNull(tile.channel?.categoryId) }
-    else setOfNotNull(tile.channel?.categoryId)
+    tile.channelRef?.channelId?.let(categoriesOf).orEmpty()
 }
 
 /**

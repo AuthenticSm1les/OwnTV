@@ -1,20 +1,29 @@
 package tv.own.owntv.features.epg
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.customize.SectionCustomizations
-import tv.own.owntv.core.database.entity.ChannelSourceEntity
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
+import tv.own.owntv.core.live.CatchupWindow
+import tv.own.owntv.core.model.LiveChannelRef
+import tv.own.owntv.core.model.LiveChannelRow
+import tv.own.owntv.core.model.LiveSource
 
 class GuideLogicalTest {
 
     private fun prog(id: Long, start: Long, stop: Long, title: String = "P$id") =
         EpgProgrammeEntity(id = id, sourceId = 1, epgChannelId = "guide.ch", startMs = start, stopMs = stop, title = title)
 
-    private fun source(id: Long, catchup: Boolean = false, enabled: Boolean = true) =
-        ChannelSourceEntity(id = id, channelId = 11, sourceId = 1, name = "S$id", streamUrl = "http://x/$id.ts", catchup = catchup, enabled = enabled)
+    private fun row(catchup: Boolean = true, catchupDays: Int = 7) = LiveChannelRow(
+        channel = LiveChannelRef(channelId = 11, identityKey = "n:news", name = "News"),
+        sources = listOf(LiveSource(sourceRowId = 1, channelId = 11, sourceId = 1, name = "S1", streamUrl = "http://x/1.ts")),
+        catchUpAvailable = catchup,
+        catchUpDays = catchupDays,
+    )
 
     @Test
     fun `guide current and next follow programme bounds`() {
@@ -43,13 +52,12 @@ class GuideLogicalTest {
     }
 
     @Test
-    fun `archive guide fill picks first enabled catchup source else primary fallback`() {
-        val primary = source(1)
-        val archive = source(2, catchup = true)
-        val disabledArchive = source(3, catchup = true, enabled = false)
-        assertEquals(2L, archiveSourceFor(listOf(disabledArchive, primary, archive), primarySourceId = 1)?.id)
-        assertEquals(1L, archiveSourceFor(listOf(disabledArchive, primary), primarySourceId = 1)?.id)
-        assertEquals(1L, archiveSourceFor(listOf(disabledArchive, primary), primarySourceId = 99)?.id)
-        assertEquals(null, archiveSourceFor(emptyList(), primarySourceId = null))
+    fun `guide catch-up uses the logical row archive capability and window`() {
+        val now = 10L * 24 * 3600 * 1000
+        val day = 24L * 3600 * 1000
+        val archive = row(catchup = true, catchupDays = 7)
+        assertTrue(CatchupWindow.canReplay(archive, now - 3 * day, now))
+        assertFalse(CatchupWindow.canReplay(archive, now - 8 * day, now))
+        assertFalse(CatchupWindow.canReplay(row(catchup = false, catchupDays = 7), now - day, now))
     }
 }

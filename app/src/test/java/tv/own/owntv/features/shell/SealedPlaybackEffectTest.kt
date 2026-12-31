@@ -35,14 +35,14 @@ class SealedPlaybackEffectTest {
                 }
             },
         )
-        assertEquals(listOf(setOf(7L, 9L), setOf(8L), emptySet(), setOf(30L), emptySet()), sets)
-        // Tile 0 is sealed by its second category 9; tile 3 by its legacy category 30.
-        assertEquals(listOf(3, 0), sealedTileIndicesMulti(sets, setOf(9L, 30L)))
+        assertEquals(listOf(setOf(7L, 9L), setOf(8L), emptySet(), emptySet(), emptySet()), sets)
+        // Tile 0 is sealed by its second category 9; legacy-only tile 3 is not consulted.
+        assertEquals(listOf(0), sealedTileIndicesMulti(sets, setOf(9L, 30L)))
         assertEquals(emptyList<Int>(), sealedTileIndicesMulti(sets, setOf(99L)))
     }
 
     @Test
-    fun `logical tile with no remembered categories falls back to legacy source category`() {
+    fun `logical tile with no remembered categories does not fall back to legacy source category`() {
         val sets = tileCategorySets(
             listOf(
                 MultiviewTile(
@@ -52,6 +52,6 @@ class SealedPlaybackEffectTest {
             ),
             categoriesOf = { emptySet() },
         )
-        assertEquals(listOf(setOf(44L)), sets)
+        assertEquals(listOf(emptySet<Long>()), sets)
     }
 }

@@ -49,7 +49,6 @@ import tv.own.owntv.features.live.LiveRailItem
 import tv.own.owntv.core.parser.XtreamClient
 import tv.own.owntv.core.customize.CustomizationStore
 import tv.own.owntv.core.customize.railCategories
-import tv.own.owntv.core.database.entity.ChannelSourceEntity
 import tv.own.owntv.core.database.entity.LogicalChannelEntity
 import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.LiveSource
@@ -65,9 +64,6 @@ import tv.own.owntv.features.live.catchupDays
 import tv.own.owntv.features.live.customizationKeys
 import tv.own.owntv.features.live.id
 import tv.own.owntv.features.live.logicalKey
-import tv.own.owntv.features.live.toLogicalEntity
-import tv.own.owntv.core.live.toChannelSourceEntity
-import tv.own.owntv.features.live.displayLogoUrl
 import tv.own.owntv.features.live.name
 import tv.own.owntv.features.live.number
 import tv.own.owntv.features.live.primarySource
@@ -89,17 +85,6 @@ sealed interface EpgMatchSummary {
     data object AllMatched : EpgMatchSummary
     data class NoMatch(val channelName: String) : EpgMatchSummary
 }
-
-/** Pick the source row whose archive an EPG page asks the provider to fill: first enabled catch-up
- *  source, else the logical primary, else any enabled/first row. Pure for tests. */
-internal fun archiveSourceFor(
-    sources: List<ChannelSourceEntity>,
-    primarySourceId: Long?,
-): ChannelSourceEntity? =
-    sources.firstOrNull { it.enabled && it.catchup }
-        ?: sources.firstOrNull { it.id == primarySourceId }
-        ?: sources.firstOrNull { it.enabled }
-        ?: sources.firstOrNull()
 
 data class EpgUiState(
     /** All channels with guide data in the window; each row loads its own programmes lazily. */
@@ -408,13 +393,7 @@ class EpgViewModel(
      * ([tv.own.owntv.core.epg.ArchiveGuideFiller]).
      */
     fun requestArchiveGuide(channel: LiveChannelRow) {
-        val cust = custom.value
-        viewModelScope.launch {
-            val entity = logicalChannels.logicalEntity(channel.id) ?: return@launch
-            val source = archiveSourceFor(logicalChannels.sourceEntities(channel.id), entity.primarySourceId)
-                ?: return@launch
-            archiveGuide.request(entity, source, cust)
-        }
+        archiveGuide.request(channel.id, custom.value)
     }
 
     /** The id of a channel whose past days just arrived from its provider's archive. */
@@ -657,7 +636,7 @@ class EpgViewModel(
     /** True when a programme can be played from the archive: a catch-up channel, already started, and
      *  still inside the channel's archive window. The Guide gates its "Watch from start" button on this. */
     fun canCatchup(channel: LiveChannelRow, programme: EpgProgrammeEntity, now: Long): Boolean =
-        CatchupWindow.canReplay(channel.toLogicalEntity(), channel.sources.map { it.toChannelSourceEntity() }, programme.startMs, now)
+        CatchupWindow.canReplay(channel, programme.startMs, now)
 
     /** Live channels this profile has favourited — so the Guide can show/toggle a channel's star. */
     val favoriteChannelIds: StateFlow<Set<Long>> = settings.activeProfileId

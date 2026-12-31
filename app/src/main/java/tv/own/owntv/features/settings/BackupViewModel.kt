@@ -102,7 +102,7 @@ class BackupViewModel(
         data class Error(val kind: BackupError) : State
 
         /** The backup file was written by a newer app build than this one understands. */
-        data class TooNew(val fileVersion: Int, val supportedVersion: Int) : State
+        data object TooNew : State
 
         /**
          * The file has profiles named like ones here: ask what to do with each ([clashes]). Merging or
@@ -273,7 +273,7 @@ class BackupViewModel(
 /** Maps a restore failure to the UI state, keeping the newer-file version error typed. */
 internal fun backupFailureState(error: Throwable, fallback: BackupError): BackupViewModel.State =
     if (error is BackupManager.BackupTooNewException) {
-        BackupViewModel.State.TooNew(error.fileVersion, error.supportedVersion)
+        BackupViewModel.State.TooNew
     } else {
         BackupViewModel.State.Error(fallback)
     }
