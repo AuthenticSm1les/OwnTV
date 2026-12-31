@@ -31,6 +31,10 @@ val LiveChannelRow.catchup: Boolean get() = catchUpAvailable || channel.catchup
 /** Widest archive across the logical channel's active sources. */
 val LiveChannelRow.catchupDays: Int get() = maxOf(catchUpDays, channel.catchupDays)
 
+/** True when the logical channel has a real source choice (more than one enabled source). */
+val LiveChannelRow.hasSourceChoice: Boolean
+    get() = if (sources.isNotEmpty()) sources.count { it.enabled } > 1 else channel.sourceCount > 1
+
 /** The source a row currently prefers (pin > preferred > primary > remembered > first enabled). */
 val LiveChannelRow.primarySource: LiveSource?
     get() = selectedPreviewSource
@@ -117,11 +121,29 @@ data class LiveSourceOption(
     val remembered: Boolean,
     val playing: Boolean,
     val enabled: Boolean,
-)
+) {
+    /** Only the currently playing source row carries the selected radio; a pin is a separate marker. */
+    val selected: Boolean get() = playing
+}
 
 data class LiveSourcesSnapshot(
     val channelId: Long,
     val channelName: String,
     val sources: List<LiveSourceOption>,
     val pinnedSourceRowId: Long?,
-)
+) {
+    /** True when the channel offers a real choice (more than one enabled source). */
+    val hasChoice: Boolean get() = sources.count { it.enabled } > 1
+
+    /** The Sources entry/dialog is only offered when there is a source to choose. */
+    val sourcesAvailable: Boolean get() = hasChoice
+
+    /** Auto is a clear-pin action and only belongs beside a real multi-source choice. */
+    val showAutoRow: Boolean get() = hasChoice
+
+    /** Pinning only makes sense when there is more than one source to prefer. */
+    val canPinSource: Boolean get() = hasChoice
+
+    /** The only row allowed to show the selected radio: the currently playing source. */
+    val selectedSourceRowId: Long? get() = sources.firstOrNull { it.selected }?.sourceRowId
+}

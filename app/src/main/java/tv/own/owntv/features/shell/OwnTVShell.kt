@@ -74,6 +74,7 @@ import tv.own.owntv.features.live.LiveViewModel
 import tv.own.owntv.features.live.LiveHistoryRow
 import tv.own.owntv.features.live.catchup
 import tv.own.owntv.features.live.displayLogoUrl
+import tv.own.owntv.features.live.hasSourceChoice
 import tv.own.owntv.features.live.id
 import tv.own.owntv.features.live.logoUrl
 import tv.own.owntv.features.live.name
@@ -2114,8 +2115,9 @@ fun OwnTVShell(
                     otherChannelsCount = (matchSession?.options?.size ?: 1) - 1,
                     onToastOk = goalToast?.let { a -> { switchToMatch(a.match) } },
                     // The channel's other versions, read when the button is pressed; a pick is an
-                    // ordinary tune, the same as picking it in the channel list.
-                    sources = previewChannel?.takeIf { isTunedLive }?.let { ch ->
+                    // ordinary tune, the same as picking it in the channel list. A single-source
+                    // channel has no choice to offer (and no meaningful pin), so the entry is absent.
+                    sources = previewChannel?.takeIf { isTunedLive && it.hasSourceChoice }?.let { ch ->
                         val catchupLabel = stringResource(R.string.content_catchup)
                         tv.own.owntv.player.HudSources(
                             load = {

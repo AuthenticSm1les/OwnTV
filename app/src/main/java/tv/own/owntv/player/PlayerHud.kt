@@ -112,15 +112,22 @@ data class HudSourceItem(
 )
 
 /**
- * "Sources": the logical channel's source rows (full split). [load] is read as the dialog opens,
- * never on a zap. OK tunes that source now ("Use now"), hold OK pins it ("Always use") or clears
- * the pin, and the Auto row restores automatic source selection.
+ * "Sources": the logical channel's source rows (full split), only for channels with more than one
+ * enabled source. [load] is read as the dialog opens, never on a zap. OK tunes that source now
+ * ("Use now"), hold OK pins it ("Always use") or clears the pin, and the Auto row clears the pin.
+ * A single-source channel never offers this entry (and its dialog stays info-only if opened).
  */
 class HudSources(
     val load: suspend () -> List<HudSourceItem>,
     val onUseNow: (Long) -> Unit,
     val onAlwaysUse: (Long?) -> Unit,
 )
+
+/** True when the loaded source rows offer a real choice: more than one enabled source. */
+internal fun List<HudSourceItem>.hasSourceChoice(): Boolean = count { it.enabled } > 1
+
+/** The only loaded source row allowed to carry the selected radio; Auto is never part of this list. */
+internal fun List<HudSourceItem>.selectedSourceId(): Long? = firstOrNull { it.playing }?.id
 
 /** The guide's answer for "Go back to…"'s first row; held in a box so "answered: no row" differs from "not answered yet". */
 private class Lookup(val start: tv.own.owntv.core.live.CatchupProgrammeStart?)

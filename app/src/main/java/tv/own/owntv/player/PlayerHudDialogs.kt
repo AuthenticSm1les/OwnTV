@@ -347,9 +347,11 @@ internal fun ZoomDialog(current: ZoomMode, onSelect: (ZoomMode) -> Unit, onDismi
 
 /** Auto (Settings → Maximum video quality), then every height this stream offers, highest first. */
 /**
- * "Sources": the playing logical channel's source rows (full split). Each row names the source with
- * its provider/quality marks; OK uses it now, hold OK pins it as Always use, and the Auto row
- * restores automatic selection. The source currently playing is ringed.
+ * "Sources": the playing logical channel's source rows (full split), offered only when there is a
+ * real choice (more than one enabled source). Each row names the source with its provider/quality
+ * marks; OK uses it now and hold OK pins it as Always use. Only the currently playing source carries
+ * the selected radio; Auto is a separate clear-pin action, never a competing selection. A single
+ * source never shows Auto or pin actions and stays info-only.
  */
 @Composable
 internal fun SourcesDialog(sources: HudSources, onDismiss: () -> Unit) {
@@ -358,40 +360,61 @@ internal fun SourcesDialog(sources: HudSources, onDismiss: () -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { requestFocusRetrying(focus) }
     BackHandler { onDismiss() }
+    val hasChoice = list.hasSourceChoice()
     val focusIndex = list.indexOfFirst { it.playing }.takeIf { it >= 0 } ?: 0
     val autoIndex = list.size
     DialogScaffold(title = stringResource(R.string.player_tool_sources), onDismiss = onDismiss) {
-        items(list.size) { index ->
-            val item = list[index]
-            tv.own.owntv.ui.stage.StagePopupOption(
-                title = item.title,
-                subtitle = item.subtitle,
-                value = item.value,
-                chosen = item.playing,
-                enabled = item.enabled,
-                modifier = if (index == focusIndex) Modifier.focusRequester(focus) else Modifier,
-                leading = { f -> tv.own.owntv.ui.stage.StagePopupRadio(item.playing, f) },
-                trailing = if (item.pinned) {
-                    { f -> tv.own.owntv.ui.stage.StagePopupCheck(true, f) }
-                } else {
-                    null
-                },
-                onClick = { onDismiss(); if (!item.playing) sources.onUseNow(item.id) },
-                onLongClick = { onDismiss(); sources.onAlwaysUse(if (item.pinned) null else item.id) },
-            )
-        }
-        item {
-            tv.own.owntv.ui.stage.StagePopupOption(
-                title = stringResource(R.string.settings_auto),
-                chosen = list.none { it.pinned },
-                modifier = if (list.isEmpty() || focusIndex == autoIndex) Modifier.focusRequester(focus) else Modifier,
-                leading = { f -> tv.own.owntv.ui.stage.StagePopupRadio(list.none { it.pinned }, f) },
-                onClick = { onDismiss(); sources.onAlwaysUse(null) },
-            )
-        }
-        // Only the channel itself: say so, rather than leave a list of one that looks like a fault.
-        if (list.size <= 1) item {
-            tv.own.owntv.ui.stage.StagePopupOption(title = stringResource(R.string.player_sources_none), onClick = onDismiss, enabled = false)
+        if (!hasChoice) {
+            // Defensive info-only fallback: a single-source channel normally never opens this dialog.
+            items(list.size) { index ->
+                val item = list[index]
+                tv.own.owntv.ui.stage.StagePopupOption(
+                    title = item.title,
+                    subtitle = item.subtitle,
+                    value = item.value,
+                    enabled = item.enabled,
+                    modifier = if (index == 0) Modifier.focusRequester(focus) else Modifier,
+                    onClick = onDismiss,
+                )
+            }
+            // Only the channel itself: say so, rather than leave a list of one that looks like a fault.
+            item {
+                tv.own.owntv.ui.stage.StagePopupOption(
+                    title = stringResource(R.string.player_sources_none),
+                    onClick = onDismiss,
+                    enabled = false,
+                )
+            }
+        } else {
+            items(list.size) { index ->
+                val item = list[index]
+                tv.own.owntv.ui.stage.StagePopupOption(
+                    title = item.title,
+                    subtitle = item.subtitle,
+                    value = item.value,
+                    chosen = item.playing,
+                    enabled = item.enabled,
+                    modifier = if (index == focusIndex) Modifier.focusRequester(focus) else Modifier,
+                    leading = { f -> tv.own.owntv.ui.stage.StagePopupRadio(item.playing, f) },
+                    trailing = if (item.pinned) {
+                        { f -> tv.own.owntv.ui.stage.StagePopupCheck(true, f) }
+                    } else {
+                        null
+                    },
+                    onClick = { onDismiss(); if (!item.playing) sources.onUseNow(item.id) },
+                    onLongClick = { onDismiss(); sources.onAlwaysUse(if (item.pinned) null else item.id) },
+                )
+            }
+            item { tv.own.owntv.ui.stage.StagePopupDivider() }
+            item {
+                // Separate clear-pin action: no radio/chosen marker, so the playing source stays the
+                // only selected row.
+                tv.own.owntv.ui.stage.StagePopupOption(
+                    title = stringResource(R.string.settings_auto),
+                    modifier = if (focusIndex == autoIndex) Modifier.focusRequester(focus) else Modifier,
+                    onClick = { onDismiss(); sources.onAlwaysUse(null) },
+                )
+            }
         }
     }
 }
