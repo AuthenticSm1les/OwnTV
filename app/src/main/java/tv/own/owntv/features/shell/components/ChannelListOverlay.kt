@@ -44,6 +44,7 @@ import org.koin.androidx.compose.koinViewModel
 import tv.own.owntv.R
 import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.i18n.HorizontalDirection
 import tv.own.owntv.core.i18n.arrow
 import tv.own.owntv.core.i18n.horizontalDirection
@@ -52,6 +53,11 @@ import tv.own.owntv.features.epg.EpgViewModel
 import tv.own.owntv.features.epg.ProgrammeDayPage
 import tv.own.owntv.features.home.relativeLastWatchedLabel
 import tv.own.owntv.features.live.LiveStageRow
+import tv.own.owntv.features.live.id
+import tv.own.owntv.features.live.name
+import tv.own.owntv.features.live.number
+import tv.own.owntv.features.live.sourceId
+import tv.own.owntv.features.live.toLegacyChannelEntity
 import tv.own.owntv.core.live.ProviderTags
 import tv.own.owntv.features.settings.SettingsViewModel
 import tv.own.owntv.ui.components.chNavPaging
@@ -89,9 +95,9 @@ class ChannelListGuide(
  */
 @Composable
 fun ChannelListOverlay(
-    channels: List<ChannelEntity>,
+    channels: List<LiveChannelRow>,
     currentId: Long?,
-    onSelect: (ChannelEntity) -> Unit,
+    onSelect: (LiveChannelRow) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     nowProgrammes: Map<Long, XtEpgEntry> = emptyMap(),
@@ -104,7 +110,7 @@ fun ChannelListOverlay(
     /** History only: channel id → when it was last watched, shown at the row's end. */
     watchedAt: Map<Long, Long>? = null,
     onOpenCategories: (() -> Unit)? = null,
-    onMinute: (List<ChannelEntity>) -> Unit = {},
+    onMinute: (List<LiveChannelRow>) -> Unit = {},
     guide: ChannelListGuide? = null,
 ) {
     val history = watchedAt != null
@@ -171,10 +177,10 @@ fun ChannelListOverlay(
  */
 @Composable
 internal fun ChannelListPanel(
-    channels: List<ChannelEntity>,
+    channels: List<LiveChannelRow>,
     currentId: Long?,
     entryIndex: Int,
-    onSelect: (ChannelEntity) -> Unit,
+    onSelect: (LiveChannelRow) -> Unit,
     outward: HorizontalDirection,
     onOutward: () -> Unit,
     outwardHint: Pair<String, String>?,
@@ -188,9 +194,9 @@ internal fun ChannelListPanel(
     watchedAt: Map<Long, Long>? = null,
     focusTarget: FocusRequester = remember { FocusRequester() },
     autoFocus: Boolean = true,
-    onFocusChannel: (ChannelEntity) -> Unit = {},
+    onFocusChannel: (LiveChannelRow) -> Unit = {},
     /** Each minute, the channels whose rows are on screen, so their programmes can be read again. */
-    onMinute: (List<ChannelEntity>) -> Unit = {},
+    onMinute: (List<LiveChannelRow>) -> Unit = {},
     guide: ChannelListGuide? = null,
 ) {
     val layoutDirection = LocalLayoutDirection.current
@@ -223,7 +229,7 @@ internal fun ChannelListPanel(
 
     // The channel whose programmes are open over the list. The list stays composed behind the page, so
     // closing it finds the same rows.
-    var guideFor by remember { mutableStateOf<ChannelEntity?>(null) }
+    var guideFor by remember { mutableStateOf<LiveChannelRow?>(null) }
     // Pushing inwards is free only on the list at the start edge: on the other one that key closes it.
     val guideOnInward = guide != null && outward == HorizontalDirection.START
     if (guide != null) {
@@ -326,7 +332,7 @@ internal fun ChannelListPanel(
                     nowTitle = nowPlaying[ch.id],
                     isFavorite = ch.id in favoriteIds,
                     showNumber = showNumbers,
-                    mark = playlistMarks[ch.sourceId],
+                    mark = ch.sourceId?.let { playlistMarks[it] },
                     onFocus = { focusedIndex = index; onFocusChannel(ch) },
                     onClick = { onSelect(ch) },
                     onLongClick = { if (guide != null) guideFor = ch },
@@ -371,19 +377,20 @@ internal fun ChannelListPanel(
 @Composable
 private fun ChannelGuidePage(
     guide: ChannelListGuide,
-    channel: ChannelEntity?,
+    channel: LiveChannelRow?,
     showNumbers: Boolean,
-    onWatch: (ChannelEntity) -> Unit,
-    onClosed: (ChannelEntity) -> Unit,
+    onWatch: (LiveChannelRow) -> Unit,
+    onClosed: (LiveChannelRow) -> Unit,
 ) {
     if (channel == null) return
+    val legacyChannel = channel.toLegacyChannelEntity()
     ProgrammeDayPage(
         vm = guide.vm,
-        channel = channel,
+        channel = legacyChannel,
         showNumber = showNumbers,
         focusStartMs = null,
         onWatch = { onWatch(channel) },
-        onPlayFromStart = { p -> guide.onPlayFromStart(channel, p) },
+        onPlayFromStart = { p -> guide.onPlayFromStart(legacyChannel, p) },
         onDismiss = { onClosed(channel) },
     )
 }

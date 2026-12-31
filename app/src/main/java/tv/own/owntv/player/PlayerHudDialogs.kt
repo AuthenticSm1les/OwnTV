@@ -347,31 +347,46 @@ internal fun ZoomDialog(current: ZoomMode, onSelect: (ZoomMode) -> Unit, onDismi
 
 /** Auto (Settings → Maximum video quality), then every height this stream offers, highest first. */
 /**
- * "Sources": the playing channel and its other versions, best picture first, the one on screen ringed.
- * Each row names the version, then its category and playlist, with the provider's quality marks at the
- * end. Opens once the list is read (a quick indexed lookup, then cached for the channel).
+ * "Sources": the playing logical channel's source rows (full split). Each row names the source with
+ * its provider/quality marks; OK uses it now, hold OK pins it as Always use, and the Auto row
+ * restores automatic selection. The source currently playing is ringed.
  */
 @Composable
 internal fun SourcesDialog(sources: HudSources, onDismiss: () -> Unit) {
-    val versions by produceState<List<tv.own.owntv.core.live.ChannelVersion>?>(null) { value = sources.load() }
-    val list = versions ?: return
+    val items by produceState<List<HudSourceItem>?>(null) { value = sources.load() }
+    val list = items ?: return
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { requestFocusRetrying(focus) }
     BackHandler { onDismiss() }
-    val separator = stringResource(R.string.content_epg_bits_separator)
-    val focusIndex = list.indexOfFirst { it.channel.id == sources.playingId }.coerceAtLeast(0)
+    val focusIndex = list.indexOfFirst { it.playing }.takeIf { it >= 0 } ?: 0
+    val autoIndex = list.size
     DialogScaffold(title = stringResource(R.string.player_tool_sources), onDismiss = onDismiss) {
         items(list.size) { index ->
-            val v = list[index]
-            val playing = v.channel.id == sources.playingId
+            val item = list[index]
             tv.own.owntv.ui.stage.StagePopupOption(
-                title = v.name,
-                subtitle = listOfNotNull(v.categoryName, v.playlistName).filter { it.isNotBlank() }.distinct().joinToString(separator).ifEmpty { null },
-                value = v.tags.joinToString(" ").ifEmpty { null },
-                chosen = playing,
+                title = item.title,
+                subtitle = item.subtitle,
+                value = item.value,
+                chosen = item.playing,
+                enabled = item.enabled,
                 modifier = if (index == focusIndex) Modifier.focusRequester(focus) else Modifier,
-                leading = { f -> tv.own.owntv.ui.stage.StagePopupRadio(playing, f) },
-                onClick = { onDismiss(); if (!playing) sources.onPick(v.channel) },
+                leading = { f -> tv.own.owntv.ui.stage.StagePopupRadio(item.playing, f) },
+                trailing = if (item.pinned) {
+                    { f -> tv.own.owntv.ui.stage.StagePopupCheck(true, f) }
+                } else {
+                    null
+                },
+                onClick = { onDismiss(); if (!item.playing) sources.onUseNow(item.id) },
+                onLongClick = { onDismiss(); sources.onAlwaysUse(if (item.pinned) null else item.id) },
+            )
+        }
+        item {
+            tv.own.owntv.ui.stage.StagePopupOption(
+                title = stringResource(R.string.settings_auto),
+                chosen = list.none { it.pinned },
+                modifier = if (list.isEmpty() || focusIndex == autoIndex) Modifier.focusRequester(focus) else Modifier,
+                leading = { f -> tv.own.owntv.ui.stage.StagePopupRadio(list.none { it.pinned }, f) },
+                onClick = { onDismiss(); sources.onAlwaysUse(null) },
             )
         }
         // Only the channel itself: say so, rather than leave a list of one that looks like a fault.

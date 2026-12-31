@@ -10,7 +10,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.model.LiveChannelRef
+import tv.own.owntv.core.model.LiveChannelRow
+import tv.own.owntv.core.model.LiveSource
 import tv.own.owntv.core.live.LiveKey
 
 /**
@@ -25,14 +27,21 @@ import tv.own.owntv.core.live.LiveKey
  */
 class LiveZapListTest {
 
-    private fun channel(id: Long) = ChannelEntity(
-        id = id, sourceId = 1, categoryId = 10, name = "Ch $id",
-        streamUrl = "http://x/$id.ts", remoteId = "$id",
-    )
+    private fun channel(id: Long, category: Long? = 10): LiveChannelRow {
+        val source = LiveSource(
+            sourceRowId = id * 10, channelId = id, sourceId = 1, categoryId = category,
+            name = "Ch $id", streamUrl = "http://x/$id.ts", remoteId = "$id",
+        )
+        return LiveChannelRow(
+            channel = LiveChannelRef(channelId = id, identityKey = "ch$id", name = "Ch $id", number = id.toInt(), sourceCount = 1),
+            sources = listOf(source), selectedPreviewSource = source,
+            categories = category?.let { setOf(it) } ?: emptySet(),
+        )
+    }
 
     private class Harness(
-        val category: List<ChannelEntity> = emptyList(),
-        val window: List<ChannelEntity> = emptyList(),
+        val category: List<LiveChannelRow> = emptyList(),
+        val window: List<LiveChannelRow> = emptyList(),
     ) {
         val scope = CoroutineScope(Dispatchers.Default)
         var playing: Long? = null
@@ -67,7 +76,12 @@ class LiveZapListTest {
         fun stop() = scope.cancel()
     }
 
-    private val list = (1L..5L).map { ChannelEntity(id = it, sourceId = 1, categoryId = 10, name = "Ch $it", streamUrl = "http://x/$it.ts", remoteId = "$it") }
+    private val list = (1L..5L).map { channel(it) }
+    private fun LiveChannelRow.withCategory(category: Long): LiveChannelRow {
+        val moved = sources.map { it.copy(categoryId = category) }
+        return copy(sources = moved, selectedPreviewSource = moved.firstOrNull(), categories = setOf(category))
+    }
+
 
     @Test
     fun `arming from a browse rail keeps that rail as the context`() {
@@ -291,7 +305,7 @@ class LiveZapListTest {
     @Test
     fun `a relock takes the sealed folder's channels out of the list`() {
         val h = Harness()
-        val mixed = list.mapIndexed { i, ch -> if (i % 2 == 0) ch.copy(categoryId = 20) else ch }
+        val mixed = list.mapIndexed { i, ch -> if (i % 2 == 0) ch.withCategory(20) else ch }
         h.zap.armFromBrowse(mixed, title = "Favorites", key = LiveKey.Favorites, categoryId = null)
         h.zap.dropCategories(setOf(20))
         assertEquals(listOf(2L, 4L), h.zap.channels.value.map { it.id })
@@ -303,7 +317,7 @@ class LiveZapListTest {
 
     @Test
     fun `a load that started before a relock publishes without the sealed folder`() {
-        val h = Harness(category = list.mapIndexed { i, ch -> if (i < 2) ch.copy(categoryId = 20) else ch })
+        val h = Harness(category = list.mapIndexed { i, ch -> if (i < 2) ch.withCategory(20) else ch })
         h.releaseArming = true
         h.zap.armFor(list[4])
         h.zap.dropCategories(setOf(20))
@@ -328,7 +342,7 @@ class LiveZapListTest {
         val h = Harness()
         h.zap.armFromBrowse(list, title = null, key = null, categoryId = 10)
         h.zap.dropCategories(setOf(10))
-        assertEquals(emptyList<ChannelEntity>(), h.zap.channels.value)
+        assertEquals(emptyList<LiveChannelRow>(), h.zap.channels.value)
         assertFalse(h.zap.canZap.value)
         h.stop()
     }

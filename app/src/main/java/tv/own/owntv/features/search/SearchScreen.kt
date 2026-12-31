@@ -227,7 +227,7 @@ fun SearchScreen(
     // The "now on" part of a channel row's line (the cache the Live TV list fills).
     val channelRows = shown.channels.map { it.channel }
     val formatTime = rememberSystemTimeFormatter()
-    LaunchedEffect(channelRows.map { it.id }) { liveVm.ensureNowPlaying(channelRows) }
+    LaunchedEffect(channelRows.map { it.id }) { liveVm.ensureNowPlayingLegacy(channelRows) }
 
     // Back clears an active query/intent (returning to the launcher) before leaving the screen.
     BackHandler(enabled = returnToHomeOnBack || query.isNotBlank() || intent != null) {

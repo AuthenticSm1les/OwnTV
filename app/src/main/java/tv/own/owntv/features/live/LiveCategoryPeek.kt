@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.live.LiveKey
 
 /**
@@ -22,8 +22,8 @@ import tv.own.owntv.core.live.LiveKey
  */
 class LiveCategoryPeek(private val scope: CoroutineScope) {
 
-    private val _channels = MutableStateFlow<List<ChannelEntity>>(emptyList())
-    val channels: StateFlow<List<ChannelEntity>> = _channels.asStateFlow()
+    private val _channels = MutableStateFlow<List<LiveChannelRow>>(emptyList())
+    val channels: StateFlow<List<LiveChannelRow>> = _channels.asStateFlow()
 
     /** The category shown on the right; null when it is the CH± list of no named category. */
     private val _key = MutableStateFlow<LiveKey?>(null)
@@ -34,11 +34,11 @@ class LiveCategoryPeek(private val scope: CoroutineScope) {
 
     private var generation = 0
     private var loadJob: Job? = null
-    private var zapChannels: List<ChannelEntity> = emptyList()
+    private var zapChannels: List<LiveChannelRow> = emptyList()
     private var zapKey: LiveKey? = null
 
     /** Open on the list CH± zaps in ([key] its category, when it has one). */
-    fun start(channels: List<ChannelEntity>, key: LiveKey?) {
+    fun start(channels: List<LiveChannelRow>, key: LiveKey?) {
         cancelLoad()
         zapChannels = channels
         zapKey = key
@@ -47,7 +47,7 @@ class LiveCategoryPeek(private val scope: CoroutineScope) {
     }
 
     /** OK on category [key]: show its channels once [load] returns them. */
-    fun load(key: LiveKey, load: suspend () -> List<ChannelEntity>) {
+    fun load(key: LiveKey, load: suspend () -> List<LiveChannelRow>) {
         cancelLoad()
         val mine = generation
         loadJob = scope.launch {
@@ -70,12 +70,12 @@ class LiveCategoryPeek(private val scope: CoroutineScope) {
         val key = _key.value
         if (key is LiveKey.Folder && key.id in sealed) {
             cancelLoad()
-            _channels.value = zapChannels.filterNot { it.categoryId in sealed }
+            _channels.value = zapChannels.filterNot { row -> row.categories.any { it in sealed } }
             _key.value = zapKey
             return
         }
         val list = _channels.value
-        if (list.any { it.categoryId in sealed }) _channels.value = list.filterNot { it.categoryId in sealed }
+        if (list.any { row -> row.categories.any { it in sealed } }) _channels.value = list.filterNot { row -> row.categories.any { it in sealed } }
     }
 
     private fun cancelLoad() {
