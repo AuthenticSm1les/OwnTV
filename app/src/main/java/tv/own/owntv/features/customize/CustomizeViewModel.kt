@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -20,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import tv.own.owntv.core.customize.BulkRenameSession
+import tv.own.owntv.core.customize.ChannelKeyResolver
 import tv.own.owntv.core.customize.FolderChoice
 import tv.own.owntv.core.customize.MoveKind
 import tv.own.owntv.core.customize.SpanSelector
@@ -29,10 +31,12 @@ import tv.own.owntv.core.customize.CustomizationStore
 import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.customize.placePinned
 import tv.own.owntv.core.database.dao.CategoryDao
+import tv.own.owntv.core.database.dao.ChannelDao
 import tv.own.owntv.core.database.dao.ContentOrderDao
 import tv.own.owntv.core.database.entity.ContentOrderEntity
 import tv.own.owntv.core.database.dao.CustomCategoryDao
 import tv.own.owntv.core.database.dao.SourceDao
+import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.model.MediaType
 import tv.own.owntv.core.repository.ActiveProfileSources
 import tv.own.owntv.core.repository.activeProfileSources
@@ -76,6 +80,8 @@ class CustomizeViewModel(
     private val customCategoryDao: CustomCategoryDao,
     private val contentOrderDao: ContentOrderDao,
     private val customize: CustomizationStore,
+    private val logicalChannels: LogicalChannelRepository,
+    private val channelDao: ChannelDao,
 ) : ViewModel() {
 
     /** Moves serialize so a fast second press snapshots the result of the first, never the stale
@@ -199,13 +205,58 @@ class CustomizeViewModel(
     val rangeMode: StateFlow<SpanSelector.Mode> = span.mode
     val rangeEndKey: StateFlow<String?> = span.endKey
 
-    /** Hidden items of the selected section (key → label) so they can be unhidden from here. */
+    /** Hidden items of the selected section (key → label) so they can be unhidden from here.
+     *  LIVE legacy/variant keys are canonicalized to their logical `ch:` key and deduped, so one
+     *  channel hidden under both old and new keys appears once. */
     val hiddenChannels: StateFlow<Map<String, String>> = combine(ctx, _section) { c, s -> c to s }
         .flatMapLatest { (c, s) ->
             if (c.profileId < 0) flowOf(emptyMap())
-            else customize.observe(c.profileId, s).map { it.hiddenItems }
+            else customize.observe(c.profileId, s).flatMapLatest { cust ->
+                val hidden = cust.hiddenItems
+                if (s != MediaType.LIVE || hidden.isEmpty()) flowOf(hidden)
+                else flow { emit(normalizeLiveHidden(hidden)) }
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** Resolve a live customization key to its logical `ch:` key when the source row is still linked. */
+    private suspend fun canonicalLiveKey(key: String, cache: MutableMap<String, String>): String {
+        cache[key]?.let { return it }
+        val canonical = when {
+            CustomizeKeys.isCustom(key) || key.startsWith(ChannelKeyResolver.LOGICAL_PREFIX) -> key
+            else -> {
+                val sourceId = customizationKeySourceId(key)
+                val tail = when {
+                    key.startsWith(ChannelKeyResolver.VARIANT_PREFIX) -> {
+                        val rest = key.removePrefix(ChannelKeyResolver.VARIANT_PREFIX)
+                        if (rest.contains(':')) rest.substringAfter(':') else rest
+                    }
+                    else -> if (key.contains(':')) key.substringAfter(':') else key
+                }
+                val row = if (sourceId != null && tail.isNotEmpty()) {
+                    channelDao.findByRemote(sourceId, tail) ?: channelDao.findByName(sourceId, tail)
+                } else null
+                val logical = row?.channelId?.let { logicalChannels.logicalEntity(it) }
+                logical?.let { CustomizeKeys.logicalChannel(it) } ?: key
+            }
+        }
+        cache[key] = canonical
+        return canonical
+    }
+
+    /** Collapse legacy `<sourceId>:…` / `v:<sourceId>:…` and `ch:…` hidden-item keys per logical channel. */
+    private suspend fun normalizeLiveHidden(hidden: Map<String, String>): Map<String, String> {
+        if (hidden.isEmpty()) return hidden
+        val cache = HashMap<String, String>()
+        val out = LinkedHashMap<String, String>()
+        for ((key, label) in hidden) {
+            val canonical = canonicalLiveKey(key, cache)
+            val labelText = label.ifBlank { key }
+            val previous = out[canonical]
+            if (previous == null || key == canonical) out[canonical] = labelText
+        }
+        return out
+    }
 
     /** Whether a category this provider adds on a future resync should be hidden automatically, for
      *  this profile — same across Live/Movies/Series, so it doesn't follow [_section]. */
@@ -307,8 +358,13 @@ class CustomizeViewModel(
         viewModelScope.launch {
             val type = _section.value
             // Capture stable member keys first so deleting a destination restores any provider
-            // origins those items left when they were moved here.
-            val formerMemberKeys = customCategoryDao.stableItemKeys(pid, row.key).toSet()
+            // origins those items left when they were moved here. Core's LIVE member key helper
+            // returns `ch:` plus source variant/legacy/alias keys.
+            val formerMemberKeys = if (type == MediaType.LIVE) {
+                logicalChannels.customCategoryMemberKeysWithAliases(pid, row.key).toSet()
+            } else {
+                customCategoryDao.stableItemKeys(pid, row.key).toSet()
+            }
             // 1) Room: drop the category's membership + its content_order rows (the category's own
             //    rail-order rows ride the same contextKey as the browse screens' reorder).
             customCategoryDao.clearContext(pid, type, row.key)
@@ -339,18 +395,40 @@ class CustomizeViewModel(
         viewModelScope.launch {
             val type = _section.value
             val ids = ctx.value.sourceIdsFor(type).toSet()
-            fun mine(key: String) = key.substringBefore(':').toLongOrNull() in ids
+            val logicalOwners = HashMap<String, Boolean>()
+            suspend fun owned(key: String): Boolean {
+                if (CustomizeKeys.isCustom(key)) return false
+                if (key.startsWith(ChannelKeyResolver.LOGICAL_PREFIX)) {
+                    logicalOwners[key]?.let { return it }
+                    val channelId = logicalChannels.findByIdentityKey(key.removePrefix(ChannelKeyResolver.LOGICAL_PREFIX))?.channelId
+                    val mine = channelId != null && logicalChannels.sourceEntities(channelId).any { it.sourceId in ids }
+                    logicalOwners[key] = mine
+                    return mine
+                }
+                return isCustomizationKeyOwnedBy(key, ids)
+            }
             contentOrderDao.observeContextKeys(pid, type).first()
-                .filter { it != ContentOrderEntity.FAV_CONTEXT && mine(it) }
+                .filter { it != ContentOrderEntity.FAV_CONTEXT && !CustomizeKeys.isCustom(it) }
+                .filter { owned(it) }
                 .forEach { contentOrderDao.clearContext(pid, type, it) }
+            val current = customize.observe(pid, type).first()
+            val allKeys = buildList {
+                addAll(current.hiddenCategories)
+                addAll(current.hiddenItems.keys)
+                addAll(current.categoryNames.keys)
+                addAll(current.itemNames.keys)
+                addAll(current.categoryPositions.keys)
+                addAll(current.movedFromOrigin.keys)
+            }.distinct()
+            val ownedKeys = allKeys.filter { owned(it) }.toSet()
             customize.update(pid, type) {
                 it.copy(
-                    hiddenCategories = it.hiddenCategories.filterNot(::mine).toSet(),
-                    hiddenItems = it.hiddenItems.filterKeys { k -> !mine(k) },
-                    categoryNames = it.categoryNames.filterKeys { k -> !mine(k) },
-                    itemNames = it.itemNames.filterKeys { k -> !mine(k) },
-                    categoryPositions = it.categoryPositions.filterKeys { k -> !mine(k) },
-                    movedFromOrigin = it.movedFromOrigin.filterKeys { k -> !mine(k) },
+                    hiddenCategories = it.hiddenCategories.filterNot { k -> k in ownedKeys }.toSet(),
+                    hiddenItems = it.hiddenItems.filterKeys { k -> k !in ownedKeys },
+                    categoryNames = it.categoryNames.filterKeys { k -> k !in ownedKeys },
+                    itemNames = it.itemNames.filterKeys { k -> k !in ownedKeys },
+                    categoryPositions = it.categoryPositions.filterKeys { k -> k !in ownedKeys },
+                    movedFromOrigin = it.movedFromOrigin.filterKeys { k -> k !in ownedKeys },
                 )
             }
         }
@@ -393,7 +471,20 @@ class CustomizeViewModel(
 
     fun unhideChannel(key: String) {
         viewModelScope.launch {
-            customize.setItemHidden(ctx.value.profileId, _section.value, key, "", false)
+            val pid = ctx.value.profileId
+            val type = _section.value
+            if (pid < 0) return@launch
+            if (type != MediaType.LIVE) {
+                customize.setItemHidden(pid, type, key, "", false)
+                return@launch
+            }
+            // Unhiding a logical channel clears every stored key of that channel (logical, variant
+            // and legacy), so a duplicate old entry cannot keep it hidden.
+            val hidden = customize.observe(pid, type).first().hiddenItems
+            val cache = HashMap<String, String>()
+            val target = canonicalLiveKey(key, cache)
+            val remove = hidden.keys.filter { canonicalLiveKey(it, cache) == target }.toSet() + key
+            customize.update(pid, type) { it.copy(hiddenItems = it.hiddenItems - remove) }
         }
     }
 

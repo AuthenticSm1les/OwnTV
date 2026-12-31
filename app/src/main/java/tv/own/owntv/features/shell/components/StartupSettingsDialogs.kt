@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,7 +23,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import tv.own.owntv.R
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.features.settings.SettingsViewModel
+import tv.own.owntv.features.settings.matchesStartupRow
+import tv.own.owntv.features.live.displayLogoUrl
+import tv.own.owntv.features.live.number
+import tv.own.owntv.features.live.name
 import tv.own.owntv.ui.theme.mpx
 
 // Settings › App › App startup: the startup choice and the channel picker for "Specific channel".
@@ -30,10 +36,10 @@ import tv.own.owntv.ui.theme.mpx
 @Composable
 private fun StartupChannelPickerDialog(
     query: String,
-    channels: List<tv.own.owntv.core.database.entity.ChannelEntity>,
+    channels: List<LiveChannelRow>,
     selected: tv.own.owntv.core.settings.StartupChannelRef?,
     onQueryChange: (String) -> Unit,
-    onSelect: (tv.own.owntv.core.database.entity.ChannelEntity) -> Unit,
+    onSelect: (LiveChannelRow) -> Unit,
     onDismiss: () -> Unit,
 ) {
     // A long list picked from: in the page's panel on a settings page, a Stage popup elsewhere.
@@ -48,10 +54,10 @@ private fun StartupChannelPickerDialog(
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.StartupChannelList(
     query: String,
-    channels: List<tv.own.owntv.core.database.entity.ChannelEntity>,
+    channels: List<LiveChannelRow>,
     selected: tv.own.owntv.core.settings.StartupChannelRef?,
     onQueryChange: (String) -> Unit,
-    onSelect: (tv.own.owntv.core.database.entity.ChannelEntity) -> Unit,
+    onSelect: (LiveChannelRow) -> Unit,
 ) {
     val searchFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(80); runCatching { searchFocus.requestFocus() } }
@@ -71,11 +77,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.StartupChannelList(
         return
     }
     LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.mpx)) {
-        items(channels, key = { it.id }) { channel ->
-            val isSelected = selected?.let { ref ->
-                ref.sourceId == channel.sourceId &&
-                    if (!ref.remoteId.isNullOrBlank() && !channel.remoteId.isNullOrBlank()) ref.remoteId == channel.remoteId else ref.name == channel.name
-            } == true
+        items(channels, key = { it.channel.channelId }) { channel ->
+            val isSelected = selected?.matchesStartupRow(channel) == true
             tv.own.owntv.ui.stage.StageSurface(
                 onClick = { onSelect(channel) },
                 radius = 14.mpx,
@@ -84,6 +87,11 @@ private fun androidx.compose.foundation.layout.ColumnScope.StartupChannelList(
             ) { focused ->
                 Row(Modifier.padding(horizontal = 14.mpx), horizontalArrangement = Arrangement.spacedBy(12.mpx), verticalAlignment = Alignment.CenterVertically) {
                     tv.own.owntv.features.settings.StageRadio(isSelected)
+                    tv.own.owntv.ui.components.ChannelLogoTile(
+                        logoUrl = channel.displayLogoUrl,
+                        modifier = Modifier.size(32.mpx),
+                        fill = tv.own.owntv.ui.theme.StageColors.ControlFill,
+                    ) {}
                     if (LocalShowChannelNumbers.current) Text(
                         channel.number?.toString().orEmpty(), style = tv.own.owntv.ui.theme.stageText(16, 700),
                         color = tv.own.owntv.ui.theme.StageColors.Dim, modifier = Modifier.width(54.mpx), maxLines = 1, overflow = TextOverflow.Ellipsis,

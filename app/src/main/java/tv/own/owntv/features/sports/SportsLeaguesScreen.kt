@@ -56,7 +56,7 @@ import tv.own.owntv.core.sports.MatchNotifications
 import tv.own.owntv.core.sports.SportsBoard
 import tv.own.owntv.core.sports.SportsCatalog
 import tv.own.owntv.core.sports.SportsWindow
-import tv.own.owntv.core.sports.WatchOption
+import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.model.League
 import tv.own.owntv.core.sports.model.Match
 import tv.own.owntv.core.sports.model.MatchState
@@ -340,7 +340,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.LeaguePage(
         onPaneFocused()
     }
     var menuFor by remember { mutableStateOf<Match?>(null) }
-    var menuChannels by remember { mutableStateOf<List<WatchOption>>(emptyList()) }
+    var menuChannels by remember { mutableStateOf<List<LogicalWatchOption>>(emptyList()) }
     LaunchedEffect(menuFor) { menuChannels = menuFor?.let { vm.channelsFound(it) }.orEmpty() }
     val revealed = remember { mutableStateListOf<String>() }
     val rowFocus = remember { HashMap<String, FocusRequester>() }

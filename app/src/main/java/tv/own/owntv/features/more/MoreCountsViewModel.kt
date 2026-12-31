@@ -21,25 +21,29 @@ import tv.own.owntv.core.companion.CompanionServerState
 import tv.own.owntv.core.customize.CustomizationStore
 import tv.own.owntv.core.customize.SectionCustomizations
 import tv.own.owntv.core.customize.sealsItemIn
-import tv.own.owntv.core.database.dao.ChannelDao
 import tv.own.owntv.core.database.dao.ContentOrderDao
 import tv.own.owntv.core.database.dao.HistoryDao
+import tv.own.owntv.core.database.dao.LogicalChannelDao
 import tv.own.owntv.core.database.dao.MovieDao
 import tv.own.owntv.core.database.dao.ProgressDao
 import tv.own.owntv.core.database.dao.SeriesDao
 import tv.own.owntv.core.database.dao.SourceDao
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.ContentOrderEntity
 import tv.own.owntv.core.database.entity.EpisodeEntity
 import tv.own.owntv.core.database.entity.MovieEntity
 import tv.own.owntv.core.database.entity.SeriesEntity
 import tv.own.owntv.core.live.GuideReader
+import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.live.GuideSlot
+import tv.own.owntv.core.live.LiveKey
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.MediaType
 import tv.own.owntv.core.repository.ActiveProfileSources
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.core.sync.local.LocalSyncManager
+import tv.own.owntv.features.live.id
+import tv.own.owntv.features.live.name
 import tv.own.owntv.core.sync.local.PairedDevice
 import tv.own.owntv.core.categorylock.lockAwareCount
 import tv.own.owntv.core.categorylock.sealedCategoryIds
@@ -54,7 +58,7 @@ data class SyncSnapshot(val listening: Boolean = false, val devices: List<Paired
 
 /** More › Favourites: the starred items in the user's own order, with what is on each channel now. */
 data class FavouriteLists(
-    val live: List<ChannelEntity> = emptyList(),
+    val live: List<LiveChannelRow> = emptyList(),
     val onNow: Map<Long, GuideSlot> = emptyMap(),
     val movies: List<MovieEntity> = emptyList(),
     val series: List<SeriesEntity> = emptyList(),
@@ -70,7 +74,7 @@ data class HistoryEntry(
     val id: Long,
     val title: String,
     val art: String?,
-    val channel: ChannelEntity?,
+    val channel: LiveChannelRow?,
     val year: Int?,
     val episode: EpisodeEntity?,
     val watchedAt: Long,
@@ -96,7 +100,8 @@ data class FavouriteMove(val type: MediaType, val ids: List<Long>, val names: Li
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MoreCountsViewModel(
-    private val channelDao: ChannelDao,
+    private val logicalChannelDao: LogicalChannelDao,
+    private val logicalChannels: LogicalChannelRepository,
     private val movieDao: MovieDao,
     private val seriesDao: SeriesDao,
     private val historyDao: HistoryDao,
@@ -163,11 +168,11 @@ class MoreCountsViewModel(
     private suspend fun loadFavourites(c: ActiveProfileSources, sealed: Sealed): FavouriteLists {
         if (c.profileId < 0) return FavouriteLists()
         val key = ContentOrderEntity.FAV_CONTEXT
-        val live = channelDao.snapshotFavoritesManual(c.profileId, key, ids(c, MediaType.LIVE), LIST_LIMIT)
-            .filterNot { sealed.holds(MediaType.LIVE, it.categoryId) }
+        val rows = logicalChannels.visibleRows(c.profileId, c, LiveKey.Favorites, null, alpha = false, limit = LIST_LIMIT)
+        val live = rows
         val now = System.currentTimeMillis()
-        val onNow = if (live.isEmpty()) emptyMap() else guide.onNow(
-            channels = live,
+        val onNow = if (rows.isEmpty()) emptyMap() else guide.onNow(
+            channelIds = rows.map { it.id },
             cust = customize.observe(c.profileId, MediaType.LIVE).first(),
             globalShiftMinutes = settings.epgOffsetMinutes.first(),
             atMs = now,
@@ -189,9 +194,10 @@ class MoreCountsViewModel(
         val pid = c.profileId
         if (pid < 0) return HistoryLists()
         fun watched(type: MediaType) = suspend { historyDao.getForProfileType(pid, type).associate { it.itemId to it.watchedAt } }
-        val live = channelDao.recentlyWatchedWithTimestampFiltered(pid, ids(c, MediaType.LIVE), LIST_LIMIT).first()
-            .filterNot { sealed.holds(MediaType.LIVE, it.channel.categoryId) }.map {
-            HistoryEntry(MediaType.LIVE, it.channel.id, it.channel.name, null, it.channel, null, null, it.watchedAt, 0L, 0L)
+        val timestamps = logicalChannelDao.recentlyWatchedWithTimestamp(pid, LIST_LIMIT).first().associate { it.channel.id to it.watchedAt }
+        val live = logicalChannels.visibleRows(pid, c, LiveKey.History, null, alpha = false, limit = LIST_LIMIT).mapNotNull { row ->
+            val watchedAt = timestamps[row.channel.channelId] ?: return@mapNotNull null
+            HistoryEntry(MediaType.LIVE, row.channel.channelId, row.channel.name, null, row, null, null, watchedAt, 0L, 0L)
         }
         val movieAt = watched(MediaType.MOVIE)()
         val movieProgress = progressDao.getForProfileType(pid, MediaType.MOVIE).associateBy { it.itemId }
@@ -280,8 +286,8 @@ class MoreCountsViewModel(
                 fun count(type: MediaType, all: (Long, List<Long>) -> Flow<Int>, excluding: (Long, List<Long>, List<Long>) -> Flow<Int>) =
                     lockAwareCount(customize.sealedCategoryIds(c.profileId, type), { all(c.profileId, ids(c, type)) }) { excluding(c.profileId, ids(c, type), it) }
                 combine(
-                    if (favorites) count(MediaType.LIVE, channelDao::countFavorites, channelDao::countFavoritesExcluding)
-                    else count(MediaType.LIVE, channelDao::countHistory, channelDao::countHistoryExcluding),
+                    if (favorites) count(MediaType.LIVE, logicalChannelDao::countFavorites, logicalChannelDao::countFavoritesExcluding)
+                    else count(MediaType.LIVE, logicalChannelDao::countHistory, logicalChannelDao::countHistoryExcluding),
                     if (favorites) count(MediaType.MOVIE, movieDao::countFavorites, movieDao::countFavoritesExcluding)
                     else count(MediaType.MOVIE, movieDao::countHistory, movieDao::countHistoryExcluding),
                     if (favorites) count(MediaType.SERIES, seriesDao::countFavorites, seriesDao::countFavoritesExcluding)

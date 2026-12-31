@@ -420,8 +420,18 @@ private fun ItemRow(
 ) {
     val meta = listOfNotNull(
         row.hidden.takeIf { it }?.let { stringResource(R.string.settings_customize_hidden) },
+        // Category-level states stay distinct from item-level hidden: a category-hidden channel is
+        // still shown by its own hide state, and a sealed one is behind the category PIN lock.
+        row.categoryHidden.takeIf { it }?.let { stringResource(R.string.settings_customize_hidden_channels) },
+        row.sealed.takeIf { it }?.let { stringResource(R.string.content_category_locked_placeholder) },
         row.renamed.takeIf { it }?.let { stringResource(R.string.settings_customize_item_was, row.originalName) },
     ).joinToString(stringResource(R.string.settings_customize_metadata_separator))
+    val statusRes = when {
+        row.hidden -> R.string.settings_customize_hidden
+        row.sealed -> R.string.content_category_locked_placeholder
+        row.categoryHidden -> R.string.settings_customize_hidden_channels
+        else -> null
+    }
     // A held OK on a Move, Rename or Hide action anchors a span; a normal press on a second row picks its end.
     val actions = listOfNotNull(
         StageAction(OwnTVIcon.PAGE_TOWARD_FIRST, stringResource(R.string.settings_customize_move_top), onMoveTop, onMoveLongPress),
@@ -432,6 +442,7 @@ private fun ItemRow(
         if (isLive) StageAction(OwnTVIcon.PENCIL, stringResource(R.string.settings_customize_rename), { if (inRenameRange) onPickRenameEnd() else onRename() }, onRenameLongPress) else null,
         StageAction(OwnTVIcon.FOLDER, stringResource(R.string.settings_customize_move_to), onMove),
         onRemoveFromCategory?.let { StageAction(OwnTVIcon.CLOSE, stringResource(R.string.content_remove_from_category), it) },
+        // Hide/Show stays item-level only; category hidden/sealed rows are still item-showable.
         StageAction(
             OwnTVIcon.EYE_OFF,
             stringResource(if (row.hidden) R.string.common_show else R.string.common_hide),
@@ -443,9 +454,9 @@ private fun ItemRow(
         icon = if (isLive) OwnTVIcon.LIVE_TV else OwnTVIcon.MOVIES,
         title = row.displayName,
         desc = meta.ifBlank { null },
-        value = if (row.hidden) SettingValue.Custom {
-            androidx.tv.material3.Text(stringResource(R.string.settings_customize_hidden), style = tv.own.owntv.ui.theme.stageText(18, 700), color = tv.own.owntv.ui.theme.StageColors.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else null,
+        value = statusRes?.let { res -> SettingValue.Custom {
+            androidx.tv.material3.Text(stringResource(res), style = tv.own.owntv.ui.theme.stageText(18, 700), color = tv.own.owntv.ui.theme.StageColors.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } },
         onClick = { runCatching { actionsFocus.requestFocus() } },
         marked = isInSpan,
         keepPanel = keepPanel,

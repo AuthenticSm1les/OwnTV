@@ -826,6 +826,7 @@ internal fun SyncFailure.messageRes(): Int = when (this) {
     SyncFailure.Unreachable -> R.string.local_sync_error_unreachable
     SyncFailure.NotAuthorized -> R.string.local_sync_error_unauthorized
     SyncFailure.BadPayload -> R.string.local_sync_error_bad_payload
+    SyncFailure.BackupTooNew -> R.string.settings_backup_too_new
     SyncFailure.Unknown -> R.string.local_sync_error_unknown
 }
 

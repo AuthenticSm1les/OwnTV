@@ -54,12 +54,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.sports.FollowedTeam
-import tv.own.owntv.core.sports.GuideSportItem
 import tv.own.owntv.core.sports.MatchNotifications
+import tv.own.owntv.core.sports.LogicalGuideSportItem
+import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.SportsConfig
-import tv.own.owntv.core.sports.WatchOption
 import tv.own.owntv.core.sports.model.Match
 import tv.own.owntv.core.sports.model.MatchState
 import tv.own.owntv.core.sports.model.Sport
@@ -103,7 +102,7 @@ fun SportsHubScreen(
     tabFocus: FocusRequester,
     onOpenMatch: (Match) -> Unit,
     onOpenTeam: (TeamRef) -> Unit,
-    onPlayChannel: (ChannelEntity, List<ChannelEntity>) -> Unit,
+    onPlayChannel: (LogicalWatchOption, List<LogicalWatchOption>) -> Unit,
     onChildFocused: () -> Unit,
     onEntryHook: (((() -> Boolean)?) -> Unit)?,
     contentStart: Dp,
@@ -127,7 +126,7 @@ fun SportsHubScreen(
     val leagues by vm.leagues.collectAsStateWithLifecycle()
     var menuFor by remember { mutableStateOf<Match?>(null) }
     // The menu's Remind me needs a channel: one Find channels already found for that match, if any.
-    var menuChannels by remember { mutableStateOf<List<WatchOption>>(emptyList()) }
+    var menuChannels by remember { mutableStateOf<List<LogicalWatchOption>>(emptyList()) }
     androidx.compose.runtime.LaunchedEffect(menuFor) { menuChannels = menuFor?.let { vm.channelsFound(it) }.orEmpty() }
     // The tab under focus in the header, for the key hints.
     var tabFocused by remember { mutableStateOf<SportsTab?>(null) }
@@ -214,7 +213,8 @@ fun SportsHubScreen(
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(21.mpx)) {
                                     row.forEach { item ->
                                         OnChannelsRow(item, now, Modifier.weight(1f)) {
-                                            onPlayChannel(item.channels.first(), item.channels)
+                                            val options = item.channels
+                                            if (options.isNotEmpty()) onPlayChannel(options.first(), options)
                                         }
                                     }
                                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -625,24 +625,24 @@ private fun CardFooter(venue: String?, reminded: Boolean, followed: Boolean) {
 
 /** `.lrow` in "Sport on your channels now": the logo, "Handball · THW Kiel – SC Magdeburg", "DE| DYN SPORT 1 · 19:00–20:45" and how far it is. */
 @Composable
-private fun OnChannelsRow(item: GuideSportItem, now: Long, modifier: Modifier, onClick: () -> Unit) {
-    val ch = item.channels.first()
-    val locale = LocalConfiguration.current.locales[0]
+private fun OnChannelsRow(item: LogicalGuideSportItem, now: Long, modifier: Modifier, onClick: () -> Unit) {
+    val card = item.onChannelsCard() ?: return
+    val ch = card.channel
     StageRow(onClick = onClick, height = 96.mpx, modifier = modifier, horizontalPadding = 18.mpx) { _ ->
         ChannelLogoTile(
-            logoUrl = ch.logoUrl,
+            logoUrl = ch.sportChannelLogoUrl(),
             modifier = Modifier.size(78.mpx, 48.mpx).background(stageStillBack, RoundedCornerShape(10.mpx)),
             fill = Color.Transparent,
         ) {}
         Column(Modifier.weight(1f)) {
             val sep = stringResource(R.string.content_epg_bits_separator)
-            Text(guideSportLabel(item.sport) + sep + item.title, style = stageText(20, 700), color = StageColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(guideSportLabel(card.sport) + sep + card.title, style = stageText(20, 700), color = StageColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                ch.name + sep + stringResource(R.string.content_epg_time_range, timeText(item.startMs), timeText(item.stopMs)),
+                ch.sportChannelName() + sep + stringResource(R.string.content_epg_time_range, timeText(card.startMs), timeText(card.stopMs)),
                 style = stageText(18, 400), color = StageColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            val span = (item.stopMs - item.startMs).coerceAtLeast(1)
-            StageProgress(((now - item.startMs).toFloat() / span).coerceIn(0f, 1f), Modifier.padding(top = 7.mpx).fillMaxWidth(0.7f), flat = true)
+            val span = (card.stopMs - card.startMs).coerceAtLeast(1)
+            StageProgress(((now - card.startMs).toFloat() / span).coerceIn(0f, 1f), Modifier.padding(top = 7.mpx).fillMaxWidth(0.7f), flat = true)
         }
     }
 }
@@ -656,7 +656,7 @@ private fun OnChannelsRow(item: GuideSportItem, now: Long, modifier: Modifier, o
 internal fun MatchMenu(
     match: Match,
     config: SportsConfig,
-    channels: List<WatchOption>,
+    channels: List<LogicalWatchOption>,
     now: Long,
     onFollow: (FollowedTeam) -> Unit,
     onRemind: () -> Unit,

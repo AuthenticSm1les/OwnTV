@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import tv.own.owntv.core.epg.EpgSource
 import tv.own.owntv.core.epg.EpgSourceStore
 import tv.own.owntv.core.live.LiveEpgReader
+import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.repository.EpgRepository
 import tv.own.owntv.core.repository.SourceRepository
 import tv.own.owntv.core.sync.work.EpgSyncScheduler
@@ -30,7 +31,7 @@ class EpgSourcesViewModel(
     private val sourceRepository: SourceRepository,
     private val settings: SettingsRepository,
     private val epgDao: tv.own.owntv.core.database.dao.EpgDao,
-    private val channelDao: tv.own.owntv.core.database.dao.ChannelDao,
+    private val logicalChannels: LogicalChannelRepository,
     private val epgSyncScheduler: EpgSyncScheduler,
     private val liveEpgReader: LiveEpgReader,
 ) : ViewModel() {
@@ -132,7 +133,7 @@ class EpgSourcesViewModel(
         val programmes = epgDao.countForSources(listOf(id))
         val pid = settings.activeProfileId.first()
         val playlistIds = if (pid < 0) emptyList() else sourceRepository.observeSources(pid).first().map { it.id }
-        val catchup = if (playlistIds.isEmpty()) 0 else channelDao.countCatchup(playlistIds)
+        val catchup = if (playlistIds.isEmpty()) 0 else logicalChannels.catchupCount(playlistIds).first()
         return Triple(channels, programmes, catchup)
     }
 

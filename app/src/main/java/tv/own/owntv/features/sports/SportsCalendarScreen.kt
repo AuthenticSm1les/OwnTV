@@ -67,7 +67,7 @@ import tv.own.owntv.core.sports.CalendarMonth
 import tv.own.owntv.core.sports.CalendarStatus
 import tv.own.owntv.core.sports.MatchNotifications
 import tv.own.owntv.core.sports.SportsCatalog
-import tv.own.owntv.core.sports.WatchOption
+import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.model.Match
 import tv.own.owntv.core.sports.model.MatchState
 import tv.own.owntv.core.sports.model.Sport
@@ -149,7 +149,7 @@ internal fun SportsCalendarScreen(
     var rowFocused by remember { mutableStateOf<Match?>(null) }
     val revealed = remember { mutableStateListOf<String>() }
     var menuFor by remember { mutableStateOf<Match?>(null) }
-    var menuChannels by remember { mutableStateOf<List<WatchOption>>(emptyList()) }
+    var menuChannels by remember { mutableStateOf<List<LogicalWatchOption>>(emptyList()) }
     LaunchedEffect(menuFor) { menuChannels = menuFor?.let { vm.channelsFound(it) }.orEmpty() }
     val gridFocus = remember { FocusRequester() }
     val listFocus = remember { FocusRequester() }

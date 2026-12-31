@@ -64,12 +64,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import org.koin.androidx.compose.koinViewModel
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
 import tv.own.owntv.core.i18n.HorizontalDirection
 import tv.own.owntv.core.i18n.arrow
 import tv.own.owntv.core.i18n.horizontalDirection
 import tv.own.owntv.core.live.LiveKey
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.model.RecordingStatus
 import tv.own.owntv.features.live.LiveCategories
 import tv.own.owntv.features.live.LiveViewModel
@@ -78,6 +78,11 @@ import tv.own.owntv.features.live.okAction
 import tv.own.owntv.core.live.ProviderTags
 import tv.own.owntv.features.live.edgeScrollSpec
 import tv.own.owntv.features.live.liveCategoryEntries
+import tv.own.owntv.features.live.catchup
+import tv.own.owntv.features.live.id
+import tv.own.owntv.features.live.name
+import tv.own.owntv.features.live.number
+import tv.own.owntv.features.live.sourceId
 import tv.own.owntv.features.live.liveEpgShiftLabel
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVSpinner
@@ -120,7 +125,7 @@ internal fun epgMatchSummaryText(summary: EpgMatchSummary): String = when (summa
 
 /** The programme on at [time] in a row, or null in a stretch with nothing on. */
 private fun programmeAt(progs: List<EpgProgrammeEntity>?, time: Long): EpgProgrammeEntity? =
-    progs?.firstOrNull { time in it.startMs until it.stopMs }
+    guideProgrammeAt(progs, time)
 
 /** Across a gap the cursor moves by half an hour, rather than leaping hours to the next programme. */
 private const val GAP_STEP_MS = 30L * 60 * 1000
@@ -196,10 +201,10 @@ fun EpgScreen(
     /** Required: every live tune in the app goes through the one shared path in LiveViewModel, so a
      *  channel gets the same Prefer HLS handling, ExoPlayer→mpv ladder, per-channel engine pin and
      *  external-player routing however the user reached it. */
-    onPlayChannel: (channel: ChannelEntity, channels: List<ChannelEntity>, key: LiveKey) -> Unit,
+    onPlayChannel: (channel: LiveChannelRow, channels: List<LiveChannelRow>, key: LiveKey) -> Unit,
     /** "Watch from start" on a catch-up programme. Required for the same reason: the shell
      *  follows "Play catch-up in…" the same way wherever the programme was picked. */
-    onPlayCatchup: (channel: ChannelEntity, programme: EpgProgrammeEntity) -> Unit,
+    onPlayCatchup: (channel: LiveChannelRow, programme: EpgProgrammeEntity) -> Unit,
     /** False while the full-screen or mini player owns the video surface. */
     previewEnabled: Boolean = true,
     liveMode: Boolean = false,
@@ -233,7 +238,7 @@ fun EpgScreen(
     val livePreviewSetting by liveVm.livePreviewEnabled.collectAsStateWithLifecycle()
     // Settings → "Channel numbers": off hides the number here too, as in the channel list and player.
     val showChannelNumbers by liveVm.showChannelNumbers.collectAsStateWithLifecycle()
-    val previewChannel by liveVm.previewChannel.collectAsStateWithLifecycle()
+    val previewRow by liveVm.previewRow.collectAsStateWithLifecycle()
     val previewArmed by liveVm.previewArmed.collectAsStateWithLifecycle()
     val guidePreview by vm.guidePreview.collectAsStateWithLifecycle()
 
@@ -269,16 +274,16 @@ fun EpgScreen(
     // watches it full screen. Off: OK watches straight away and the preview follows the highlight once
     // it settles.
     val previewOnOk by vm.guidePreviewOnOk.collectAsStateWithLifecycle()
-    val paneChannel by liveVm.paneChannel.collectAsStateWithLifecycle()
+    val paneRow by liveVm.paneRow.collectAsStateWithLifecycle()
     val effectivePreview = previewEnabled && livePreviewSetting && guidePreview
-    val okPreviews: (ChannelEntity) -> Boolean = { ch ->
-        okAction(previewOnOk, effectivePreview, paneChannel?.id?.takeIf { previewArmed }, ch.id) == OkAction.PREVIEW
+    val okPreviews: (LiveChannelRow) -> Boolean = { ch ->
+        okAction(previewOnOk, effectivePreview, paneRow?.id?.takeIf { previewArmed }, ch.id) == OkAction.PREVIEW
     }
     // Switching the Guide's own preview off stops what is already playing, not only the next channel.
     LaunchedEffect(guidePreview) { if (!guidePreview && previewEnabled) liveVm.stopPreview() }
-    LaunchedEffect(previewChannel?.id, effectivePreview, previewArmed) {
+    LaunchedEffect(previewRow?.id, effectivePreview, previewArmed) {
         if (!effectivePreview || !previewArmed) return@LaunchedEffect
-        val ch = previewChannel ?: return@LaunchedEffect
+        val ch = previewRow ?: return@LaunchedEffect
         if (!previewOnOk) delay(700) // following the highlight: only once it settles
         liveVm.playPreview(ch)
     }
@@ -315,7 +320,7 @@ fun EpgScreen(
     var inCellMode by remember { mutableStateOf(false) }
     BackHandler(enabled = inCellMode && gridHasFocus) { inCellMode = false }
     // The programme the block on top shows and the buttons act on: the one under the cursor.
-    var selected by remember { mutableStateOf<Pair<ChannelEntity, EpgProgrammeEntity?>?>(null) }
+    var selected by remember { mutableStateOf<Pair<LiveChannelRow, EpgProgrammeEntity?>?>(null) }
 
     // ▲ ▼ by row number (playbook 2): scroll just enough, wait a frame, focus. A held key keeps counting
     // from the target, and the newest press cancels the step still in flight.
@@ -378,10 +383,11 @@ fun EpgScreen(
             vm.focusPlayingOnLoad = false
             return@LaunchedEffect
         }
-        val playing = previewChannel.takeIf { vm.focusPlayingOnLoad && previewEnabled }
-        val playingIdx = playing?.let { ch -> state.channels.indexOfFirst { it.id == ch.id } } ?: -1
-        if (playing != null && playingIdx < 0 && categoryOpenedFor != playing.id) {
-            categoryOpenedFor = playing.id
+        val playing = previewRow.takeIf { vm.focusPlayingOnLoad && previewEnabled }
+        val playingLogicalId = playing?.id
+        val playingIdx = if (playingLogicalId != null) state.channels.indexOfFirst { it.id == playingLogicalId } else -1
+        if (playing != null && playingIdx < 0 && categoryOpenedFor != playingLogicalId) {
+            categoryOpenedFor = playingLogicalId
             val key = liveVm.railKeyOf(playing)
             if (key != (categoryKey ?: LiveKey.All)) {
                 if (liveMode) liveVm.show(key) else vm.placeCategoryFilter(key) // the playing channel's, not a pick
@@ -404,12 +410,12 @@ fun EpgScreen(
     }
 
     // --- Overlays --------------------------------------------------------------------------------------
-    var menuFor by remember { mutableStateOf<Pair<ChannelEntity, EpgProgrammeEntity>?>(null) }
-    var detailsFor by remember { mutableStateOf<Pair<ChannelEntity, EpgProgrammeEntity>?>(null) }
-    var channelMenuFor by remember { mutableStateOf<ChannelEntity?>(null) }
-    var recordMenuFor by remember { mutableStateOf<Pair<ChannelEntity, EpgProgrammeEntity>?>(null) }
-    var matchingChannel by remember { mutableStateOf<ChannelEntity?>(null) }
-    var offsetChannel by remember { mutableStateOf<ChannelEntity?>(null) }
+    var menuFor by remember { mutableStateOf<Pair<LiveChannelRow, EpgProgrammeEntity>?>(null) }
+    var detailsFor by remember { mutableStateOf<Pair<LiveChannelRow, EpgProgrammeEntity>?>(null) }
+    var channelMenuFor by remember { mutableStateOf<LiveChannelRow?>(null) }
+    var recordMenuFor by remember { mutableStateOf<Pair<LiveChannelRow, EpgProgrammeEntity>?>(null) }
+    var matchingChannel by remember { mutableStateOf<LiveChannelRow?>(null) }
+    var offsetChannel by remember { mutableStateOf<LiveChannelRow?>(null) }
     var orderOpen by remember { mutableStateOf(false) }
     var dayOpen by remember { mutableStateOf(false) }
     var sheetOpen by remember { mutableStateOf(false) }
@@ -437,25 +443,25 @@ fun EpgScreen(
     }
 
     val channelsNow = state.channels
-    val watch: (ChannelEntity) -> Unit = { ch ->
+    val watch: (LiveChannelRow) -> Unit = { ch ->
         vm.noteChannelTuned(ch)
         // The Guide's visible list travels with the channel: it is the zap context, as it is for a row
         // in Live TV (see LiveViewModel.watchFromGuide).
         onPlayChannel(ch, channelsNow, categoryKey ?: LiveKey.All)
     }
-    val playFromStart: (ChannelEntity, EpgProgrammeEntity) -> Unit = { ch, p ->
+    val playFromStart: (LiveChannelRow, EpgProgrammeEntity) -> Unit = { ch, p ->
         vm.noteChannelTuned(ch)
         onPlayCatchup(ch, p)
     }
     // OK on a programme: watch — the archive for one that has been on and can be replayed, else the channel.
-    val onOk: (ChannelEntity, EpgProgrammeEntity?) -> Unit = { ch, p ->
+    val onOk: (LiveChannelRow, EpgProgrammeEntity?) -> Unit = { ch, p ->
         val now = System.currentTimeMillis()
         if (p != null && p.stopMs <= now && vm.canCatchup(ch, p, now)) playFromStart(ch, p) else watch(ch)
     }
 
     /** What [p] on [ch] can do right now — the programme menu, Record ▾ and the buttons on top share it. */
     @Composable
-    fun actionsFor(ch: ChannelEntity, p: EpgProgrammeEntity): GuideProgrammeActions = guideProgrammeActions(
+    fun actionsFor(ch: LiveChannelRow, p: EpgProgrammeEntity): GuideProgrammeActions = guideProgrammeActions(
         vm, ch, p, liveNow,
         onWatch = { watch(ch) },
         onPlayFromStart = { playFromStart(ch, p) },
@@ -469,7 +475,7 @@ fun EpgScreen(
     val categoryEntry = entries.firstOrNull { it.item.key == (categoryKey ?: LiveKey.All) }
     val categoryLabel = categoryEntry?.label ?: stringResource(R.string.content_category_all_channels)
     val prefix = categoryLabel.takeIf { categoryKey is LiveKey.Folder || categoryKey is LiveKey.Custom }
-    fun rowName(ch: ChannelEntity): String {
+    fun rowName(ch: LiveChannelRow): String {
         val name = ProviderTags.parse(ch.name).name
         val rest = prefix?.let { p -> name.takeIf { it.startsWith("$p ", ignoreCase = true) }?.substring(p.length)?.trim() }
         return rest?.takeIf { it.isNotEmpty() } ?: name
@@ -533,7 +539,7 @@ fun EpgScreen(
         Column(Modifier.fillMaxSize()) {
         // Top (44 → 404): the video, and beside it the programme under the cursor.
         Row(Modifier.padding(start = fx(64), end = fx(64), top = 44.mpx).fillMaxWidth().height(360.mpx)) {
-        val videoChannel = if (effectivePreview) previewChannel ?: topChannel else topChannel
+        val videoChannel = if (effectivePreview) previewRow ?: topChannel else topChannel
         GuideVideo(
             channel = videoChannel,
             channelLine = videoChannel?.let { listOfNotNull(it.number?.takeIf { showChannelNumbers }?.toString(), ProviderTags.parse(it.name).name).joinToString(" · ") },
@@ -898,7 +904,7 @@ fun EpgScreen(
 @Composable
 private fun GuideRow(
     vm: EpgViewModel,
-    channel: ChannelEntity,
+    channel: LiveChannelRow,
     name: String,
     dot: Color?,
     labelWidth: androidx.compose.ui.unit.Dp,

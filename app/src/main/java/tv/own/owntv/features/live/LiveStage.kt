@@ -59,8 +59,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.epg.displayLogoUrl
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.i18n.HorizontalDirection
 import tv.own.owntv.core.i18n.horizontalDirection
 import tv.own.owntv.core.live.EpgNowNext
@@ -136,7 +136,7 @@ internal fun LiveHeader(category: String, count: Int?, showChevron: Boolean, mod
  */
 @Composable
 internal fun LiveStageRow(
-    channel: ChannelEntity,
+    channel: LiveChannelRow,
     name: ProviderName,
     now: XtEpgEntry?,
     nowTitle: String?,
@@ -260,7 +260,34 @@ private fun detailsLine(now: XtEpgEntry, details: EpgDetails?): String {
  */
 @Composable
 internal fun LiveStagePane(
-    channel: ChannelEntity?,
+    channel: LiveChannelRow?,
+    channelName: String?,
+    nowNext: EpgNowNext?,
+    previewEngine: tv.own.owntv.player.LivePreviewEngine,
+    showVideo: Boolean,
+    singleSessionBlocked: Boolean,
+    showNumber: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    LiveStagePaneContent(
+        hasChannel = channel != null,
+        logoUrl = channel?.displayLogoUrl,
+        number = channel?.number,
+        channelName = channelName,
+        nowNext = nowNext,
+        previewEngine = previewEngine,
+        showVideo = showVideo,
+        singleSessionBlocked = singleSessionBlocked,
+        showNumber = showNumber,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun LiveStagePaneContent(
+    hasChannel: Boolean,
+    logoUrl: String?,
+    number: Int?,
     channelName: String?,
     nowNext: EpgNowNext?,
     previewEngine: tv.own.owntv.player.LivePreviewEngine,
@@ -288,9 +315,9 @@ internal fun LiveStagePane(
                 .background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
-            if (channel != null) {
+            if (hasChannel) {
                 ChannelLogoTile(
-                    logoUrl = channel.displayLogoUrl,
+                    logoUrl = logoUrl,
                     modifier = Modifier.size(288.mpx),
                     fill = Color.Transparent,
                 ) { OwnTVIcon(OwnTVIcon.LIVE_TV, tint = StageColors.Dim, modifier = Modifier.size(56.mpx)) }
@@ -300,7 +327,7 @@ internal fun LiveStagePane(
             // `.shade`: black 72% at the bottom, clear by 42% up — a video-sized gradient, one pass.
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.58f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))))
             Box(Modifier.fillMaxSize().drawBehind { drawInnerRing(Color.White.copy(alpha = 0.08f), 1.mpx.toPx(), videoR.toPx()) })
-            if (channel != null) {
+            if (hasChannel) {
                 Box(Modifier.align(Alignment.TopStart).padding(start = 24.mpx, top = 22.mpx)) { StageLiveBadge(stringResource(R.string.player_live)) }
                 if (playing && streamChips.isNotEmpty()) {
                     Row(Modifier.align(Alignment.TopEnd).padding(end = 22.mpx, top = 22.mpx), horizontalArrangement = Arrangement.spacedBy(6.mpx)) {
@@ -314,9 +341,9 @@ internal fun LiveStagePane(
                     horizontalArrangement = Arrangement.spacedBy(14.mpx),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LivePlate(channel.displayLogoUrl, 64.mpx, 46.mpx)
+                    LivePlate(logoUrl, 64.mpx, 46.mpx)
                     Column {
-                        channel.number?.takeIf { showNumber }?.let { Text(it.toString(), style = stageText(15, 600), color = Color(0xFFCFD8D4), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        number?.takeIf { showNumber }?.let { Text(it.toString(), style = stageText(15, 600), color = Color(0xFFCFD8D4), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         Text(channelName.orEmpty(), style = stageText(22, 700), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

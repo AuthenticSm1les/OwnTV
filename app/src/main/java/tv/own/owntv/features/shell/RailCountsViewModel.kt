@@ -14,9 +14,10 @@ import kotlinx.coroutines.flow.stateIn
 import tv.own.owntv.core.content.AdultCategoryClassifier
 import tv.own.owntv.core.customize.CustomizationStore
 import tv.own.owntv.core.database.dao.CategoryDao
-import tv.own.owntv.core.database.dao.ChannelDao
+import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.database.dao.DownloadDao
 import tv.own.owntv.core.database.dao.HistoryDao
+import tv.own.owntv.core.database.dao.LogicalChannelDao
 import tv.own.owntv.core.database.dao.MovieDao
 import tv.own.owntv.core.database.dao.ProfileDao
 import tv.own.owntv.core.database.dao.ProgressDao
@@ -53,7 +54,7 @@ data class RailEpisode(val series: String, val season: Int, val episode: Int, va
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RailCountsViewModel(
-    channelDao: ChannelDao,
+    logicalChannelDao: LogicalChannelDao,
     movieDao: MovieDao,
     seriesDao: SeriesDao,
     downloadDao: DownloadDao,
@@ -74,7 +75,7 @@ class RailCountsViewModel(
             fun count(type: MediaType, all: (List<Long>) -> Flow<Int>, excluding: (List<Long>, List<Long>) -> Flow<Int>) =
                 lockAwareCount(customize.sealedCategoryIds(c.profileId, type), { all(ids(type)) }) { excluding(ids(type), it) }
             combine(
-                count(MediaType.LIVE, channelDao::countAll, channelDao::countAllExcluding),
+                count(MediaType.LIVE, logicalChannelDao::countAll, logicalChannelDao::countAllExcluding),
                 count(MediaType.MOVIE, movieDao::countAll, movieDao::countAllExcluding),
                 count(MediaType.SERIES, seriesDao::countAll, seriesDao::countAllExcluding),
                 downloadDao.count(c.profileId),
@@ -94,6 +95,11 @@ class RailCountsViewModel(
             if (pid < 0) return@flatMapLatest flowOf(RailDetails())
             suspend fun allowed(categoryId: Long?) =
                 AdultCategoryClassifier.allows(pid, categoryId, profileDao, categoryDao) && !customize.sealsCategory(pid, categoryId)
+            suspend fun allowedChannel(id: Long): Boolean {
+                val cats = logicalChannelDao.categoryIds(id)
+                if (cats.any { customize.sealsCategory(pid, it) }) return false
+                return cats.isEmpty() || cats.any { AdultCategoryClassifier.allows(pid, it, profileDao, categoryDao) }
+            }
             // Each with its section's customizations, so a rename in Customize shows here too.
             fun lastOf(type: MediaType, section: MediaType) =
                 combine(
@@ -101,7 +107,10 @@ class RailCountsViewModel(
                     customize.observe(pid, section),
                 ) { h, cust -> h to cust }
             val live = lastOf(MediaType.LIVE, MediaType.LIVE).map { (h, cust) ->
-                h?.let { channelDao.getById(it.itemId) }?.takeIf { allowed(it.categoryId) }?.let { cust.displayName(it) }
+                val id = h?.itemId ?: return@map null
+                if (!allowedChannel(id)) return@map null
+                val channel = logicalChannelDao.getById(id) ?: return@map null
+                cust.itemNames[CustomizeKeys.logicalChannel(channel)] ?: channel.name
             }
             val movie = lastOf(MediaType.MOVIE, MediaType.MOVIE).map { (h, cust) ->
                 h?.let { movieDao.getById(it.itemId) }

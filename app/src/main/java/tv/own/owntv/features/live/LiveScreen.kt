@@ -67,7 +67,7 @@ import tv.own.owntv.R
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.Key
 import tv.own.owntv.core.customize.CustomizeKeys
-import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.database.entity.ContentOrderEntity
 import tv.own.owntv.core.i18n.HorizontalDirection
 import tv.own.owntv.core.i18n.arrow
@@ -104,7 +104,7 @@ import tv.own.owntv.core.live.ProviderTags
 fun LiveScreen(
     onFullscreen: () -> Unit,
     /** "Watch from start" on a programme that has been on: the shell follows "Play catch-up in…". */
-    onPlayCatchup: (ChannelEntity, tv.own.owntv.core.database.entity.EpgProgrammeEntity) -> Unit,
+    onPlayCatchup: (LiveChannelRow, tv.own.owntv.core.database.entity.EpgProgrammeEntity) -> Unit,
     onChildFocused: () -> Unit,
     modifier: Modifier = Modifier,
     previewEnabled: Boolean = true,
@@ -139,7 +139,7 @@ fun LiveScreen(
     val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
     val showChannelNumbers by vm.showChannelNumbers.collectAsStateWithLifecycle()
     val externalPlayerOn by vm.externalPlayerOn.collectAsStateWithLifecycle()
-    val previewChannel by vm.previewChannel.collectAsStateWithLifecycle()
+    val previewChannel by vm.previewRow.collectAsStateWithLifecycle()
     val previewCategoryName by vm.previewCategoryName.collectAsStateWithLifecycle()
     val previewArmed by vm.previewArmed.collectAsStateWithLifecycle()
     val previewBlockedSingleSession by vm.previewBlockedSingleSession.collectAsStateWithLifecycle()
@@ -150,7 +150,7 @@ fun LiveScreen(
     val sortMode by vm.sortMode.collectAsStateWithLifecycle()
     val livePreviewSetting by vm.livePreviewEnabled.collectAsStateWithLifecycle()
     val previewOnOk by vm.livePreviewOnOk.collectAsStateWithLifecycle()
-    val paneChannel by vm.paneChannel.collectAsStateWithLifecycle()
+    val paneRow by vm.paneRow.collectAsStateWithLifecycle()
     val channels = vm.channels.collectAsLazyPagingItems()
     val moveState by vm.moveState.collectAsStateWithLifecycle()
     val categoryMoveState by vm.categoryMoveState.collectAsStateWithLifecycle()
@@ -198,7 +198,7 @@ fun LiveScreen(
     // screen); this takes it back whenever the pane can play again — back from the player or another tab.
     LaunchedEffect(effectivePreview, previewArmed, previewOnOk) {
         if (!previewOnOk || !effectivePreview || !previewArmed) return@LaunchedEffect
-        vm.paneChannel.value?.let(vm::playPreview)
+        paneRow?.let(vm::playPreview)
     }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -232,20 +232,20 @@ fun LiveScreen(
     val scope = rememberCoroutineScope()
     var channelPaneFocused by remember { mutableStateOf(false) }
     var railPaneFocused by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf<ChannelEntity?>(null) }
-    var matchingEpg by remember { mutableStateOf<ChannelEntity?>(null) }
+    var renaming by remember { mutableStateOf<LiveChannelRow?>(null) }
+    var matchingEpg by remember { mutableStateOf<LiveChannelRow?>(null) }
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
-    var offsettingEpg by remember { mutableStateOf<ChannelEntity?>(null) }
-    var catchupChannel by remember { mutableStateOf<ChannelEntity?>(null) }
+    var offsettingEpg by remember { mutableStateOf<LiveChannelRow?>(null) }
+    var catchupChannel by remember { mutableStateOf<LiveChannelRow?>(null) }
     // The channel the "Schedule recording…" dialog is open for (#2).
-    var schedulingChannel by remember { mutableStateOf<ChannelEntity?>(null) }
+    var schedulingChannel by remember { mutableStateOf<LiveChannelRow?>(null) }
     // Programme picked in the catch-up dialog, awaiting the "Watch from start / Watch channel" choice.
     // The Live picker used to start the archive straight from the pick, so the same programme opened
     // from the Guide (which asks) and from here behaved differently — this makes the two match.
     var catchupDetail by remember {
-        mutableStateOf<Pair<ChannelEntity, tv.own.owntv.core.database.entity.EpgProgrammeEntity>?>(null)
+        mutableStateOf<Pair<LiveChannelRow, tv.own.owntv.core.database.entity.EpgProgrammeEntity>?>(null)
     }
-    var contextChannel by remember { mutableStateOf<ChannelEntity?>(null) } // long-press quick menu
+    var contextChannel by remember { mutableStateOf<LiveChannelRow?>(null) } // long-press quick menu
     // Multiview: whether the menu offers it at all, how many tiles the grid has, and the confirmation
     // after a channel is kept (null = nothing to say).
     val liveSettings = koinInject<tv.own.owntv.core.settings.SettingsRepository>()
@@ -265,7 +265,7 @@ fun LiveScreen(
     var railFocusRow by remember { mutableStateOf<Int?>(null) }
     // The channel the "Move to category…" flow is moving, with the origin captured at
     // menu-open time (the rail can't change under the modal, but capturing is still safer).
-    var moveItem by remember { mutableStateOf<ChannelEntity?>(null) }
+    var moveItem by remember { mutableStateOf<LiveChannelRow?>(null) }
     var moveOriginKey by remember { mutableStateOf<String?>(null) }
     var moveOriginName by remember { mutableStateOf<String?>(null) }
     var creatingCategory by remember { mutableStateOf(false) }
@@ -510,7 +510,7 @@ fun LiveScreen(
     val railCounts by (if (categoriesVisible) vm.railCounts else remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<LiveKey, Int>()) })
         .collectAsStateWithLifecycle()
     // The channel whose Program details page is open; focus returns to its row when it closes.
-    var programmeDetails by remember { mutableStateOf<ChannelEntity?>(null) }
+    var programmeDetails by remember { mutableStateOf<LiveChannelRow?>(null) }
     // The day the page opens on: today for Program details, yesterday for the channel's archive.
     var programmeDay by remember { mutableIntStateOf(0) }
     LaunchedEffect(categoriesOpen) {
@@ -838,7 +838,7 @@ fun LiveScreen(
                                     nowTitle = nowPlaying[channel.id],
                                     isFavorite = favoriteIds.contains(channel.id),
                                     showNumber = showChannelNumbers,
-                                    mark = playlistMarks[channel.sourceId],
+                                    mark = channel.sourceId?.let { playlistMarks[it] },
                                     modifier = Modifier.gridFocusTarget(
                                         itemId = channel.id, index = index,
                                         contextId = contextChannelId, contextFocus = contextFocus,
@@ -869,7 +869,7 @@ fun LiveScreen(
                                         if (rememberLive) perCategoryChannelIds[selectedKey] = channel.id
                                     },
                                     onClick = {
-                                        when (okAction(previewOnOk, effectivePreview && previewShown, paneChannel?.id, channel.id)) {
+                                        when (okAction(previewOnOk, effectivePreview && previewShown, paneRow?.id, channel.id)) {
                                             OkAction.PREVIEW -> vm.playPreview(channel)
                                             OkAction.WATCH -> {
                                                 vm.watchFullscreen(channel, channels.itemSnapshotList.items.filterNotNull())
@@ -909,13 +909,13 @@ fun LiveScreen(
         if (previewShown) {
             // With "OK previews first" the video and its name plate stay on the channel OK chose while
             // the programme below follows the highlight; before any OK, the highlight as before.
-            val videoChannel = if (previewOnOk) paneChannel ?: previewChannel else previewChannel
+            val videoChannel = if (previewOnOk) paneRow ?: previewChannel else previewChannel
             LiveStagePane(
                 channel = videoChannel,
                 channelName = videoChannel?.let { ProviderTags.parse(it.name).name },
                 nowNext = nowNext,
                 previewEngine = vm.previewEngine,
-                showVideo = effectivePreview && (!previewOnOk || paneChannel != null),
+                showVideo = effectivePreview && (!previewOnOk || paneRow != null),
                 singleSessionBlocked = previewBlockedSingleSession,
                 showNumber = showChannelNumbers,
                 modifier = Modifier
@@ -1034,7 +1034,7 @@ fun LiveScreen(
             channel = ch,
             showNumber = showChannelNumbers,
             title = ch.name,
-            subtitle = listOfNotNull(headerLabel, vm.sourceNameOf(ch.sourceId)).joinToString(" · "),
+            subtitle = listOfNotNull(headerLabel, ch.sourceId?.let(vm::sourceNameOf)).joinToString(" · "),
             isFavorite = favoriteIds.contains(ch.id),
             epgMatchManual = vm.currentEpgMatch(ch) != null,
             epgShiftMinutes = vm.currentEpgShift(ch),
@@ -1129,7 +1129,7 @@ fun LiveScreen(
                     originName = moveOriginName ?: stringResource(R.string.settings_customize_this_category),
                     onNewCategory = { creatingCategory = true },
                     onMove = { targetId, keepInOrigin ->
-                        vm.moveToCategory(CustomizeKeys.channel(ch), ch.id, originKey, targetId, keepInOrigin)
+                        vm.moveToCategory(ch.logicalKey, ch.id, originKey, targetId, keepInOrigin)
                         moveItem = null
                     },
                     onDismiss = { moveItem = null },
@@ -1194,7 +1194,7 @@ fun LiveScreen(
  */
 @Composable
 private fun ChannelContextMenu(
-    channel: ChannelEntity,
+    channel: LiveChannelRow,
     showNumber: Boolean,
     title: String,
     subtitle: String?,

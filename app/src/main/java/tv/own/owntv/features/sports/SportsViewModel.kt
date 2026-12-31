@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import tv.own.owntv.core.database.dao.SourceDao
-import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.reminder.ReminderManager
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SettingsRepository
@@ -32,7 +31,7 @@ import tv.own.owntv.core.sports.Demand
 import tv.own.owntv.core.sports.RebuildState
 import tv.own.owntv.core.sports.FollowedTeam
 import tv.own.owntv.core.sports.GuideSport
-import tv.own.owntv.core.sports.GuideSportItem
+import tv.own.owntv.core.sports.LogicalGuideSportItem
 import tv.own.owntv.core.sports.SportOnChannels
 import tv.own.owntv.core.sports.SportsAlertsSetup
 import tv.own.owntv.core.sports.CalendarMonth
@@ -48,9 +47,9 @@ import tv.own.owntv.core.sports.SportsHomeRow
 import tv.own.owntv.core.sports.SportsConfig
 import tv.own.owntv.core.sports.SportsMemory
 import tv.own.owntv.core.sports.SportsRepository
+import tv.own.owntv.core.sports.LogicalWatchList
+import tv.own.owntv.core.sports.LogicalWatchOption
 import tv.own.owntv.core.sports.WatchFilter
-import tv.own.owntv.core.sports.WatchList
-import tv.own.owntv.core.sports.WatchOption
 import tv.own.owntv.core.sports.WatchReader
 import tv.own.owntv.core.sports.WatchWindow
 import tv.own.owntv.core.sports.model.League
@@ -68,9 +67,9 @@ sealed interface ChannelSearch {
     /** The match is being fetched afresh to judge Find channels' window. */
     data object Checking : ChannelSearch
     data class Closed(val window: WatchWindow) : ChannelSearch
-    data class NotSearched(val remembered: ChannelEntity? = null) : ChannelSearch
+    data class NotSearched(val remembered: LogicalWatchOption? = null) : ChannelSearch
     data object Searching : ChannelSearch
-    data class Found(val options: List<WatchOption>) : ChannelSearch
+    data class Found(val options: List<LogicalWatchOption>) : ChannelSearch
 }
 
 /** The Sports header's three tabs. The section always opens on [SCORES]. */
@@ -150,7 +149,7 @@ data class MatchPageState(
     val standings: StandingsTable?,
     val config: SportsConfig,
     val search: ChannelSearch,
-    val list: WatchList,
+    val list: LogicalWatchList,
     val filter: WatchFilter,
     val playlists: List<Pair<Long, String>>,
     val preferredLanguages: List<String>,
@@ -190,7 +189,7 @@ data class LeagueView(val league: League, val board: SportsBoard, val months: Li
 data class SportsHubState(
     val board: SportsBoard = SportsBoard(),
     val config: SportsConfig = SportsConfig(),
-    val onNow: Map<GuideSport, List<GuideSportItem>> = emptyMap(),
+    val onNow: Map<GuideSport, List<LogicalGuideSportItem>> = emptyMap(),
     val hasPlaylist: Boolean = true,
     val rebuilding: Boolean = false,
     /** Start times of the profile's programme reminders, keyed `start|title`, so a card can show "Reminder". */
@@ -241,7 +240,7 @@ class SportsViewModel(
     private val onNow = combine(board, hasPlaylist) { b, has -> has to b.matches.filter { it.isLive }.map { it.key } }
         .distinctUntilChanged()
         .flatMapLatest { (has, _) ->
-            if (!has) flowOf(emptyMap()) else onChannels.observe { repository.board.value.matches.filter { it.isLive } }
+            if (!has) flowOf(emptyMap()) else onChannels.observeLogical { repository.board.value.matches.filter { it.isLive } }
         }
         .flowOn(Dispatchers.Default)
         .onStart { emit(emptyMap()) }
@@ -382,13 +381,14 @@ class SportsViewModel(
             if (!has) return@transformLatest emit(ChannelSearch.NotSearched())
             if (w == null) return@transformLatest emit(ChannelSearch.Checking)
             if (w != WatchWindow.Open) return@transformLatest emit(ChannelSearch.Closed(w))
-            val found = watchReader.found(m) { SportsMemory.rememberedFor(c, it) }
+            val found = watchReader.foundLogical(m) { SportsMemory.rememberedFor(c, it) }
             when {
                 found != null -> emit(ChannelSearch.Found(found))
                 !asked -> emit(ChannelSearch.NotSearched(remembered(m, c)))
                 else -> {
                     emit(ChannelSearch.Searching)
-                    emit(ChannelSearch.Found(watchReader.watchFor(listOf(m)) { SportsMemory.rememberedFor(c, it) }[m.key].orEmpty()))
+                    val searched = watchReader.watchForLogical(listOf(m)) { SportsMemory.rememberedFor(c, it) }[m.key].orEmpty()
+                    emit(ChannelSearch.Found(searched))
                 }
             }
         }.flowOn(Dispatchers.Default)
@@ -403,7 +403,7 @@ class SportsViewModel(
                 standings = leagueKey?.let { b.standings[it] },
                 config = c,
                 search = s,
-                list = WatchList.of(opts, filter, preferred, alsoList = preferred.toSet()),
+                list = LogicalWatchList.of(opts, filter, preferred, alsoList = preferred.toSet()),
                 filter = filter,
                 playlists = lists,
                 preferredLanguages = preferred,
@@ -520,8 +520,8 @@ class SportsViewModel(
     }
 
     /** Hold OK on a channel: "Always use for <competition>". */
-    fun rememberChannel(match: Match, channel: ChannelEntity) = viewModelScope.launch {
-        settings.updateSportsConfig(settings.activeProfileIdNow()) { SportsMemory.remember(it, match, channel) }
+    fun rememberChannel(match: Match, option: LogicalWatchOption) = viewModelScope.launch {
+        settings.updateSportsConfig(settings.activeProfileIdNow()) { c -> SportsMemory.remember(c, match, option) }
     }
 
     /** The match page's Following: the competition it is fetched under, in or out of the followed set. */
@@ -544,7 +544,7 @@ class SportsViewModel(
     }
 
     /** "Remind me" on a match not started yet; the best channel's programme reminder. */
-    fun remind(match: Match, channels: List<WatchOption>) = viewModelScope.launch {
+    fun remind(match: Match, channels: List<LogicalWatchOption>) = viewModelScope.launch {
         val pid = settings.activeProfileIdNow()
         alerts.remind(pid, match, channels, config.first().reminderLeadMinutes)
     }
@@ -555,8 +555,8 @@ class SportsViewModel(
      */
     val lastPlayedChannelId: Long? get() = playback.lastPlayedChannelId
 
-    fun playedFrom(match: Match, channels: List<WatchOption>, playing: ChannelEntity? = null) {
-        playback.lastPlayedChannelId = playing?.id
+    fun playedFrom(match: Match, channels: List<LogicalWatchOption>, playing: LogicalWatchOption? = null) {
+        playback.lastPlayedChannelId = playing?.channel?.channelId
         playback.start(match, channels)
         recordPlay(match)
     }
@@ -573,16 +573,16 @@ class SportsViewModel(
     }
 
     /** The channel used last for this competition, unless the profile's own strict filter leaves it out. */
-    private suspend fun remembered(match: Match, c: SportsConfig): ChannelEntity? =
-        watchReader.remembered(match, WatchFilter.from(c, Locale.getDefault().language, liveSources.value)) {
+    private suspend fun remembered(match: Match, c: SportsConfig): LogicalWatchOption? =
+        watchReader.rememberedLogical(match, WatchFilter.from(c, Locale.getDefault().language, liveSources.value)) {
             SportsMemory.rememberedFor(c, it)
         }
 
     /** [match]'s channels if Find channels already ran for it (the hub's Remind me needs one); never searches. */
-    suspend fun channelsFound(match: Match): List<WatchOption> {
+    suspend fun channelsFound(match: Match): List<LogicalWatchOption> {
         val c = config.first()
-        val options = watchReader.found(match) { SportsMemory.rememberedFor(c, it) } ?: return emptyList()
-        return WatchList.of(options, WatchFilter.from(c, Locale.getDefault().language, liveSources.value)).shown
+        val options = watchReader.foundLogical(match) { SportsMemory.rememberedFor(c, it) } ?: return emptyList()
+        return LogicalWatchList.of(options, WatchFilter.from(c, Locale.getDefault().language, liveSources.value)).shown
     }
 
     companion object {

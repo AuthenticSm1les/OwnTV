@@ -33,7 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.androidx.compose.koinViewModel
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.i18n.HorizontalDirection
 import tv.own.owntv.core.i18n.arrow
 import tv.own.owntv.core.i18n.horizontalDirection
@@ -41,6 +41,7 @@ import tv.own.owntv.core.live.LiveKey
 import tv.own.owntv.core.parser.XtEpgEntry
 import tv.own.owntv.features.live.LiveCategories
 import tv.own.owntv.features.live.LiveRailItem
+import tv.own.owntv.features.live.id
 import tv.own.owntv.features.live.liveCategoryEntries
 import tv.own.owntv.features.settings.SettingsViewModel
 import tv.own.owntv.ui.components.chNavPaging
@@ -66,13 +67,13 @@ fun ChannelBrowserOverlay(
     railItems: List<LiveRailItem>,
     railCounts: Map<LiveKey, Int>,
     shownKey: LiveKey?,
-    channels: List<ChannelEntity>,
+    channels: List<LiveChannelRow>,
     channelsTitle: String,
     playingId: Long?,
     entryChannelId: () -> Long?,
     onPickCategory: (LiveKey) -> Unit,
-    onFocusChannel: (ChannelEntity) -> Unit,
-    onWatch: (ChannelEntity) -> Unit,
+    onFocusChannel: (LiveChannelRow) -> Unit,
+    onWatch: (LiveChannelRow) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     nowProgrammes: Map<Long, XtEpgEntry> = emptyMap(),
@@ -82,7 +83,7 @@ fun ChannelBrowserOverlay(
     showNumbers: Boolean = true,
     /** The channels' programmes, opened from the right pane as in the channel list. */
     guide: ChannelListGuide? = null,
-    onMinute: (List<ChannelEntity>) -> Unit = {},
+    onMinute: (List<LiveChannelRow>) -> Unit = {},
 ) {
     val layoutDirection = LocalLayoutDirection.current
     val (entries, groupsHeading) = liveCategoryEntries(railItems, railCounts)

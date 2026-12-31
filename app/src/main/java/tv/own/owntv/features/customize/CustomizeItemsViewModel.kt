@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -29,26 +28,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import tv.own.owntv.core.categorylock.lockAwareCountsByContexts
-import tv.own.owntv.core.content.listChannels
 import tv.own.owntv.core.content.listMovies
 import tv.own.owntv.core.content.listSeries
-import tv.own.owntv.core.content.pageChannels
 import tv.own.owntv.core.content.pageMovies
 import tv.own.owntv.core.content.pageSeries
-import tv.own.owntv.core.database.dao.ChannelDao
+import tv.own.owntv.core.customize.BulkRenameSession
+import tv.own.owntv.core.customize.CustomizationStore
+import tv.own.owntv.core.customize.CustomizeKeys
+import tv.own.owntv.core.customize.MoveKind
+import tv.own.owntv.core.customize.SpanSelector
+import tv.own.owntv.core.customize.moveBlock
 import tv.own.owntv.core.database.dao.ContentOrderDao
 import tv.own.owntv.core.database.dao.CustomCategoryDao
 import tv.own.owntv.core.database.dao.MovieDao
 import tv.own.owntv.core.database.dao.SeriesDao
 import tv.own.owntv.core.database.dao.SourceDao
-import tv.own.owntv.core.database.entity.ContentOrderEntity
-import tv.own.owntv.core.customize.BulkRenameSession
-import tv.own.owntv.core.customize.MoveKind
-import tv.own.owntv.core.customize.SpanSelector
-import tv.own.owntv.core.customize.moveBlock
-import tv.own.owntv.core.customize.CustomizationStore
-import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.live.LiveKey
+import tv.own.owntv.core.live.LogicalChannelRepository
+import tv.own.owntv.core.live.LogicalCustomizeRow
 import tv.own.owntv.core.model.MediaType
 import tv.own.owntv.core.repository.ActiveProfileSources
 import tv.own.owntv.core.repository.activeProfileSources
@@ -60,8 +57,13 @@ data class CustomizeItemRow(
     val itemId: Long,
     val originalName: String,
     val displayName: String,
+    /** Item-level hide only; category hides/seals are reported by [categoryHidden]/[sealed]. */
     val hidden: Boolean,
     val renamed: Boolean,
+    /** All of the LIVE row's categories are hidden (and none sealed). */
+    val categoryHidden: Boolean = false,
+    /** At least one of the LIVE row's categories (or its list) is behind a PIN lock. */
+    val sealed: Boolean = false,
     /** In this custom category because it follows the item's folder: it cannot be taken out by itself. */
     val fromLinkedFolder: Boolean = false,
 )
@@ -69,27 +71,39 @@ data class CustomizeItemRow(
 /**
  * Drives the category-items screen (reached from Customize by pressing OK on a category name).
  * Paged over the category's items, with hide/show, rename (Live only), and reorder support.
+ *
+ * Live TV rows are logical channels: keys are `ch:<identityKey>`, ids are logical channel ids and
+ * hidden/sealed/folder state comes from the logical read model. Movies/Series keep their existing
+ * source-row path until the catalog split reaches them.
  */
 class CustomizeItemsViewModel(
     private val settings: SettingsRepository,
     private val sourceDao: SourceDao,
-    private val channelDao: ChannelDao,
     private val movieDao: MovieDao,
     private val seriesDao: SeriesDao,
     private val contentOrderDao: ContentOrderDao,
     private val customCategoryDao: CustomCategoryDao,
     private val customize: CustomizationStore,
     private val userDataWriter: tv.own.owntv.core.backup.UserDataWriter,
+    private val logicalChannels: LogicalChannelRepository,
 ) : ViewModel() {
 
-    private data class Ctx(val profileId: Long, val sources: List<tv.own.owntv.core.database.entity.SourceEntity>) {
-        fun sourceIdsFor(type: MediaType): List<Long> = ActiveProfileSources(profileId, sources).sourceIdsFor(type)
+    private data class Ctx(
+        val profileId: Long,
+        val sources: List<tv.own.owntv.core.database.entity.SourceEntity>,
+        val active: ActiveProfileSources,
+    ) {
+        fun sourceIdsFor(type: MediaType): List<Long> = active.sourceIdsFor(type)
     }
 
     private val ctx: StateFlow<Ctx> = activeProfileSources(settings, sourceDao)
-        .map { aps -> Ctx(aps.profileId, aps.sources) }
+        .map { aps -> Ctx(aps.profileId, aps.sources, aps) }
         .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, Ctx(-1L, emptyList()))
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Ctx(-1L, emptyList(), ActiveProfileSources(-1L, emptyList())))
+
+    /** Bumped after writes that don't emit through the customization DataStore (manual order/membership). */
+    private val logicalRefresh = MutableStateFlow(0)
+    private fun bumpLogical() { logicalRefresh.value++ }
 
     /** The category whose items are shown. Set via [open], cleared via [close]. [categoryId] is null
      *  for a user's custom combined category — its items live in the membership table. */
@@ -134,10 +148,9 @@ class CustomizeItemsViewModel(
         combine(ctx, _catInfo) { c, ci -> c to ci }
             .flatMapLatest { (c, ci) ->
                 if (c.profileId < 0 || ci == null) flowOf(tv.own.owntv.core.customize.SectionCustomizations())
-                // The linked folders come from the locked view: a sealed folder's items stay out here too.
-                else combine(customize.observe(c.profileId, ci.mediaType), customize.observeVisible(c.profileId, ci.mediaType)) { all, visible ->
-                    all.copy(linkedFolderIds = visible.linkedFolderIds)
-                }
+                // observeVisible carries the lock view's sealed keys/ids and visible linked folders,
+                // so sealed folders stay out of counts/paging here too.
+                else customize.observeVisible(c.profileId, ci.mediaType)
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), tv.own.owntv.core.customize.SectionCustomizations())
 
@@ -148,7 +161,7 @@ class CustomizeItemsViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
 
     /** Paged items in this category, with customizations applied (display names, hidden state). */
-    private val allItems: Flow<PagingData<CustomizeItemRow>> = combine(_catInfo, hasOrder, customizeForItems) { ci, ordered, cust ->
+    private val allItems: Flow<PagingData<CustomizeItemRow>> = combine(_catInfo, hasOrder, customizeForItems, logicalRefresh) { ci, ordered, cust, _ ->
         Triple(ci, ordered, cust)
     }.flatMapLatest { (ci, ordered, cust) ->
         if (ci == null) flowOf(PagingData.empty())
@@ -219,11 +232,18 @@ class CustomizeItemsViewModel(
     private suspend fun orderedSnapshot(ci: CatInfo): List<Pair<Long, String>>? {
         val pid = ctx.value.profileId
         if (pid < 0) return null
+        if (ci.mediaType == MediaType.LIVE) {
+            return logicalChannels.customizeSnapshot(
+                profileId = pid,
+                active = ctx.value.active,
+                key = liveKey(ci),
+                alpha = false,
+            ).rows.map { it.row.channel.channelId to CustomizeKeys.logicalChannel(it.row.channel) }
+        }
         if (ci.isCustom) {
             val folders = customizeForItems.value.foldersOf(ci.contextKey)
             return when (ci.mediaType) {
-                MediaType.LIVE -> customCategoryDao.listChannels(pid, ci.contextKey, ci.sourceIds, folders, SettingsRepository.SortMode.PLAYLIST, SNAPSHOT_LIMIT)
-                    .map { it.id to CustomizeKeys.channel(it) }
+                MediaType.LIVE -> throw IllegalStateException()
                 MediaType.MOVIE -> customCategoryDao.listMovies(pid, ci.contextKey, ci.sourceIds, folders, SettingsRepository.SortMode.PLAYLIST, SNAPSHOT_LIMIT)
                     .map { it.id to CustomizeKeys.movie(it) }
                 MediaType.SERIES -> customCategoryDao.listSeries(pid, ci.contextKey, ci.sourceIds, folders, SettingsRepository.SortMode.PLAYLIST, SNAPSHOT_LIMIT)
@@ -232,8 +252,7 @@ class CustomizeItemsViewModel(
             }
         }
         return when (ci.mediaType) {
-            MediaType.LIVE -> channelDao.snapshotByCategoryManual(ci.categoryId!!, pid, ci.contextKey, false, SNAPSHOT_LIMIT)
-                .map { it.id to CustomizeKeys.channel(it) }
+            MediaType.LIVE -> throw IllegalStateException()
             MediaType.MOVIE -> movieDao.snapshotByCategoryManual(ci.categoryId!!, pid, ci.contextKey, false, SNAPSHOT_LIMIT)
                 .map { it.id to CustomizeKeys.movie(it) }
             MediaType.SERIES -> seriesDao.snapshotByCategoryManual(ci.categoryId!!, pid, ci.contextKey, false, SNAPSHOT_LIMIT)
@@ -248,6 +267,7 @@ class CustomizeItemsViewModel(
             val snapshot = orderedSnapshot(ci) ?: return
             val (reordered, carried) = block(snapshot) ?: return
             contentOrderDao.saveMove(ctx.value.profileId, ci.mediaType, ci.contextKey, reordered, carried)
+            bumpLogical()
         }
     }
 
@@ -302,25 +322,34 @@ class CustomizeItemsViewModel(
         const val SNAPSHOT_LIMIT = 5000
     }
 
+    // --- Logical LIVE read/paging helpers ---------------------------------------------------------
+
+    /** Category key for Core's logical customize snapshot/paging: custom id or provider folder id. */
+    private fun liveKey(ci: CatInfo): LiveKey? =
+        if (ci.isCustom) LiveKey.Custom(ci.contextKey) else ci.categoryId?.let { LiveKey.Folder(it) }
+
     /** Returns the right Room PagingSource for this media type, with or without manual-order join.
-     *  Custom categories always take the membership join — it LEFT JOINs content_order itself,
-     *  so [ordered] doesn't matter there. */
+     *  LIVE uses the logical helper; custom movie/series categories take the membership join. */
     private fun pagingSource(categoryId: Long?, info: CatInfo, ordered: Boolean): PagingSource<Int, *> {
+        if (info.mediaType == MediaType.LIVE) {
+            return logicalChannels.customizePaging(
+                profileId = ctx.value.profileId,
+                active = ctx.value.active,
+                key = liveKey(info),
+                alpha = false,
+            )
+        }
         if (info.isCustom) {
             val folders = customizeForItems.value.foldersOf(info.contextKey)
             return when (info.mediaType) {
-                MediaType.LIVE -> customCategoryDao.pageChannels(ctx.value.profileId, info.contextKey, info.sourceIds, folders, SettingsRepository.SortMode.PLAYLIST)
+                MediaType.LIVE -> throw IllegalStateException()
                 MediaType.MOVIE -> customCategoryDao.pageMovies(ctx.value.profileId, info.contextKey, info.sourceIds, folders, SettingsRepository.SortMode.PLAYLIST)
                 MediaType.SERIES -> customCategoryDao.pageSeries(ctx.value.profileId, info.contextKey, info.sourceIds, folders, SettingsRepository.SortMode.PLAYLIST)
-                MediaType.EPISODE -> error("EPISODE not applicable to category items")
+                MediaType.EPISODE -> throw IllegalStateException()
             }
         }
         return when (info.mediaType) {
-            MediaType.LIVE -> if (ordered) {
-                channelDao.pagingByCategoryManual(categoryId!!, ctx.value.profileId, info.contextKey, alpha = false)
-            } else {
-                channelDao.pagingByCategory(categoryId!!)
-            }
+            MediaType.LIVE -> throw IllegalStateException()
             MediaType.MOVIE -> if (ordered) {
                 movieDao.pagingByCategoryManual(categoryId!!, ctx.value.profileId, info.contextKey, alpha = false)
             } else {
@@ -331,7 +360,7 @@ class CustomizeItemsViewModel(
             } else {
                 seriesDao.pagingByCategory(categoryId!!)
             }
-            MediaType.EPISODE -> error("EPISODE not applicable to category items")
+            MediaType.EPISODE -> throw IllegalStateException()
         }
     }
 
@@ -341,18 +370,15 @@ class CustomizeItemsViewModel(
         ci: CatInfo,
         cust: tv.own.owntv.core.customize.SectionCustomizations,
     ): CustomizeItemRow {
+        if (entity is LogicalCustomizeRow) {
+            return logicalCustomizeItemRow(entity, ci.contextKey, ci.isCustom)
+        }
         val name: String
         val itemId: Long
         val key: String
         val folder: Long?
         when (ci.mediaType) {
-            MediaType.LIVE -> {
-                val ch = entity as tv.own.owntv.core.database.entity.ChannelEntity
-                name = ch.name
-                itemId = ch.id
-                key = CustomizeKeys.channel(ch)
-                folder = ch.categoryId
-            }
+            MediaType.LIVE -> throw IllegalStateException()
             MediaType.MOVIE -> {
                 val m = entity as tv.own.owntv.core.database.entity.MovieEntity
                 name = m.name
@@ -367,7 +393,7 @@ class CustomizeItemsViewModel(
                 key = CustomizeKeys.series(s)
                 folder = s.categoryId
             }
-            MediaType.EPISODE -> error("EPISODE not applicable")
+            MediaType.EPISODE -> throw IllegalStateException()
         }
         return CustomizeItemRow(
             key = key,
@@ -446,25 +472,32 @@ class CustomizeItemsViewModel(
         val pid = ctx.value.profileId
         if (pid < 0) return
         viewModelScope.launch {
-            val folders = customizeForItems.value.foldersOf(ci.contextKey)
             val entries: List<Pair<String, String>> = when {
-                ci.isCustom -> when (ci.mediaType) {
-                    MediaType.LIVE -> customCategoryDao.listChannels(pid, ci.contextKey, ci.sourceIds, folders, SettingsRepository.SortMode.PLAYLIST, SNAPSHOT_LIMIT)
-                        .map { CustomizeKeys.channel(it) to it.name }
-                    MediaType.MOVIE -> customCategoryDao.listMovies(pid, ci.contextKey, ci.sourceIds, folders, SettingsRepository.SortMode.PLAYLIST, SNAPSHOT_LIMIT)
-                        .map { CustomizeKeys.movie(it) to it.name }
-                    MediaType.SERIES -> customCategoryDao.listSeries(pid, ci.contextKey, ci.sourceIds, folders, SettingsRepository.SortMode.PLAYLIST, SNAPSHOT_LIMIT)
-                        .map { CustomizeKeys.series(it) to it.name }
-                    MediaType.EPISODE -> return@launch
+                ci.mediaType == MediaType.LIVE ->
+                    logicalChannels.customizeSnapshot(
+                        profileId = pid,
+                        active = ctx.value.active,
+                        key = liveKey(ci),
+                        alpha = false,
+                    ).rows.map { entry ->
+                        CustomizeKeys.logicalChannel(entry.row.channel) to entry.baseName
+                    }
+                ci.isCustom -> {
+                    val folders = customizeForItems.value.foldersOf(ci.contextKey)
+                    when (ci.mediaType) {
+                        MediaType.MOVIE -> customCategoryDao.listMovies(pid, ci.contextKey, ci.sourceIds, folders, SettingsRepository.SortMode.PLAYLIST, SNAPSHOT_LIMIT)
+                            .map { CustomizeKeys.movie(it) to it.name }
+                        MediaType.SERIES -> customCategoryDao.listSeries(pid, ci.contextKey, ci.sourceIds, folders, SettingsRepository.SortMode.PLAYLIST, SNAPSHOT_LIMIT)
+                            .map { CustomizeKeys.series(it) to it.name }
+                        else -> return@launch
+                    }
                 }
                 else -> when (ci.mediaType) {
-                    MediaType.LIVE -> channelDao.snapshotByCategoryManual(ci.categoryId!!, pid, ci.contextKey, false, SNAPSHOT_LIMIT)
-                        .map { CustomizeKeys.channel(it) to it.name }
                     MediaType.MOVIE -> movieDao.snapshotByCategoryManual(ci.categoryId!!, pid, ci.contextKey, false, SNAPSHOT_LIMIT)
                         .map { CustomizeKeys.movie(it) to it.name }
                     MediaType.SERIES -> seriesDao.snapshotByCategoryManual(ci.categoryId!!, pid, ci.contextKey, false, SNAPSHOT_LIMIT)
                         .map { CustomizeKeys.series(it) to it.name }
-                    MediaType.EPISODE -> return@launch
+                    else -> return@launch
                 }
             }
             if (entries.isEmpty()) return@launch
@@ -477,30 +510,51 @@ class CustomizeItemsViewModel(
 
     /** The user's custom categories (with member counts) minus THIS category — the "Move to…"
      *  dialog's list. A category can't contain itself. */
-    val moveTargets: StateFlow<List<MoveTarget>> = combine(ctx, _catInfo, customizeForItems) { c, ci, cust ->
+    val moveTargets: StateFlow<List<MoveTarget>> = combine(ctx, _catInfo, customizeForItems, logicalRefresh) { c, ci, cust, _ ->
         Triple(c, ci, cust)
     }.flatMapLatest { (c, ci, cust) ->
         if (c.profileId < 0 || ci == null || cust.customCategories.isEmpty()) flowOf(emptyList())
         else {
             val targets = cust.customCategories.map { it.id }.filterNot { it == ci.contextKey }
             if (targets.isEmpty()) flowOf(emptyList())
-            else customCategoryDao.lockAwareCountsByContexts(
-                c.profileId,
-                ci.mediaType,
-                targets,
-                ci.sourceIds.ifEmpty { listOf(-1L) },
-                sealed = emptySet(),
-                linked = cust.linkedFolderIds,
-            )
-                .map { counts ->
-                    targets.map { id ->
+            else if (ci.mediaType == MediaType.LIVE) {
+                val flows = targets.map { id ->
+                    logicalChannels.observeCustomCategoryCount(
+                        profileId = c.profileId,
+                        active = flowOf(c.active),
+                        contextKey = id,
+                    ).map { count ->
+                        id to count
+                    }
+                }
+                combine(flows) { pairs ->
+                    pairs.map { (id, count) ->
                         MoveTarget(
                             id = id,
                             displayName = cust.categoryNames[id] ?: cust.customCategories.first { it.id == id }.name,
-                            count = counts.firstOrNull { it.contextKey == id }?.count ?: 0,
+                            count = count,
                         )
                     }
                 }
+            } else {
+                customCategoryDao.lockAwareCountsByContexts(
+                    c.profileId,
+                    ci.mediaType,
+                    targets,
+                    ci.sourceIds.ifEmpty { listOf(-1L) },
+                    sealed = cust.sealedCategoryIds,
+                    linked = cust.linkedFolderIds,
+                )
+                    .map { counts ->
+                        targets.map { id ->
+                            MoveTarget(
+                                id = id,
+                                displayName = cust.categoryNames[id] ?: cust.customCategories.first { it.id == id }.name,
+                                count = counts.firstOrNull { it.contextKey == id }?.count ?: 0,
+                            )
+                        }
+                    }
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -512,12 +566,6 @@ class CustomizeItemsViewModel(
         }
     }
 
-    /**
-     * Moves (or copies, [keepInOrigin]) [row] into a custom category. The origin is the
-     * category this screen is showing: a provider folder marks the item in movedFromOrigin so its
-     * browse pager drops it, a custom category deletes its membership row, and Favorites deletes the
-     * favorite row. The item always stays in All/search/recent.
-     */
     /** Take [row] out of the custom category this screen shows. If it had been moved out of its
      *  provider folder into here, it goes back there — the same as deleting the whole category does. */
     fun removeFromCategory(row: CustomizeItemRow) {
@@ -528,6 +576,7 @@ class CustomizeItemsViewModel(
             customize.observe(pid, ci.mediaType).first().movedFromOrigin[row.key]?.let { origin ->
                 customize.setItemMovedFromOrigin(pid, ci.mediaType, row.key, origin, moved = false)
             }
+            bumpLogical()
         }
     }
 
@@ -549,6 +598,7 @@ class CustomizeItemsViewModel(
                     else -> customize.setItemMovedFromOrigin(pid, ci.mediaType, row.key, ci.contextKey, moved = true)
                 }
             }
+            bumpLogical()
         }
     }
 }

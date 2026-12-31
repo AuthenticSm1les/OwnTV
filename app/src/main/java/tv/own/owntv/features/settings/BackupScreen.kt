@@ -317,6 +317,10 @@ fun BackupScreen(
                 ),
                 StageColors.Danger,
             )
+            BackupViewModel.State.TooNew -> status(
+                stringResource(R.string.settings_backup_too_new),
+                StageColors.Danger,
+            )
             else -> Unit
         }
     }

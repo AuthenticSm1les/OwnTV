@@ -100,16 +100,35 @@ private const val RECONNECT_NOTICE_AFTER_MS = 10_000L
 
 internal enum class HudDialog { NONE, AUDIO, SUBS, SPEED, ZOOM, QUALITY, VOLUME, JUMP_BACK, SLEEP_TIMER, SOURCES }
 
+/** One source row in the logical channel's Sources dialog. */
+data class HudSourceItem(
+    val id: Long,
+    val title: String,
+    val subtitle: String? = null,
+    val value: String? = null,
+    val playing: Boolean = false,
+    val enabled: Boolean = true,
+)
+
 /**
- * "Sources": the other versions of the live channel playing ([tv.own.owntv.core.live.ChannelVersions]).
- * [load] is read as the list opens, never on a zap; [playingId] marks the one on screen; [onPick]
- * tunes the pick through Live TV's normal tune.
+ * "Sources": the logical channel's source rows (full split), only for channels with more than one
+ * enabled source. [load] is read as the dialog opens, never on a zap. OK tunes that source now for
+ * this session. A single-source channel never offers this entry (and its dialog stays info-only if
+ * opened).
  */
 class HudSources(
-    val load: suspend () -> List<tv.own.owntv.core.live.ChannelVersion>,
-    val playingId: Long,
-    val onPick: (tv.own.owntv.core.database.entity.ChannelEntity) -> Unit,
+    val load: suspend () -> List<HudSourceItem>,
+    val onUseNow: (Long) -> Unit,
 )
+
+/** True when the loaded source rows offer a real choice: more than one enabled source. */
+internal fun List<HudSourceItem>.hasSourceChoice(): Boolean = count { it.enabled } > 1
+
+/** The only loaded source row allowed to carry the selected radio: the currently playing source. */
+internal fun List<HudSourceItem>.selectedSourceId(): Long? = firstOrNull { it.playing }?.id
+
+/** Clicking a source row uses that source now; clicking the row already playing only closes the dialog. */
+internal fun HudSourceItem.useNowOnClick(): Long? = id.takeUnless { playing }
 
 /** The guide's answer for "Go back to…"'s first row; held in a box so "answered: no row" differs from "not answered yet". */
 private class Lookup(val start: tv.own.owntv.core.live.CatchupProgrammeStart?)

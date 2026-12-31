@@ -7,7 +7,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.model.LiveChannelRef
+import tv.own.owntv.core.model.LiveChannelRow
+import tv.own.owntv.core.model.LiveSource
 import tv.own.owntv.core.live.LiveKey
 
 /**
@@ -16,10 +18,16 @@ import tv.own.owntv.core.live.LiveKey
  */
 class LiveCategoryPeekTest {
 
-    private fun channel(id: Long, category: Long = 10) = ChannelEntity(
-        id = id, sourceId = 1, categoryId = category, name = "Ch $id",
-        streamUrl = "http://x/$id.ts", remoteId = "$id",
-    )
+    private fun channel(id: Long, category: Long = 10): LiveChannelRow {
+        val source = LiveSource(
+            sourceRowId = id * 10, channelId = id, sourceId = 1, categoryId = category,
+            name = "Ch $id", streamUrl = "http://x/$id.ts", remoteId = "$id",
+        )
+        return LiveChannelRow(
+            channel = LiveChannelRef(channelId = id, identityKey = "ch$id", name = "Ch $id", number = id.toInt(), sourceCount = 1),
+            sources = listOf(source), selectedPreviewSource = source, categories = setOf(category),
+        )
+    }
 
     private val zap = listOf(channel(1), channel(2))
     private val news = LiveKey.Folder(20)
@@ -38,7 +46,7 @@ class LiveCategoryPeekTest {
     fun `a category shows once loaded`() {
         val p = peek()
         p.start(zap, null)
-        val gate = CompletableDeferred<List<ChannelEntity>>()
+        val gate = CompletableDeferred<List<LiveChannelRow>>()
         p.load(news) { gate.await() }
         assertEquals(zap, p.channels.value) // nothing changes before the load lands
         gate.complete(listOf(channel(5, 20)))
@@ -50,7 +58,7 @@ class LiveCategoryPeekTest {
     fun `a newer pick wins even when the older load lands last`() {
         val p = peek()
         p.start(zap, null)
-        val slow = CompletableDeferred<List<ChannelEntity>>()
+        val slow = CompletableDeferred<List<LiveChannelRow>>()
         // An older load that ignores cancellation, as a database read already under way would.
         p.load(news) { withContext(NonCancellable) { slow.await() } }
         p.load(sport) { listOf(channel(7, 30)) }

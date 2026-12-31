@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
-import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.player.wrappedZapIndex
 import tv.own.owntv.core.live.LiveKey
 
@@ -32,25 +32,25 @@ class LiveZapList(
     private val scope: CoroutineScope,
     /** The channel on screen — CH± steps from it, and a rebuild only publishes while it still plays. */
     private val playingChannelId: () -> Long?,
-    /** [ChannelEntity]'s own category (or all channels), refined the way the browse lists are. */
-    private val loadForChannel: suspend (ChannelEntity) -> List<ChannelEntity>,
+    /** [LiveChannelRow]'s own category (or all channels), refined the way the browse lists are. */
+    private val loadForChannel: suspend (LiveChannelRow) -> List<LiveChannelRow>,
     /** One provider category, for the in-player category browser. */
-    private val loadForCategory: suspend (Long) -> List<ChannelEntity>,
+    private val loadForCategory: suspend (Long) -> List<LiveChannelRow>,
     /** A bounded provider-order window centred on a channel — the rebuild after a numeric tune. */
-    private val loadWindowAround: suspend (ChannelEntity) -> List<ChannelEntity>,
+    private val loadWindowAround: suspend (LiveChannelRow) -> List<LiveChannelRow>,
     private val categoryName: suspend (Long) -> String?,
     /** The locked provider folders not open this session; each change runs [dropCategories]. */
     sealedCategories: Flow<Set<Long>> = emptyFlow(),
 ) {
 
-    private var list: List<ChannelEntity> = emptyList()
+    private var list: List<LiveChannelRow> = emptyList()
 
     private val _canZap = MutableStateFlow(false)
     val canZap: StateFlow<Boolean> = _canZap.asStateFlow()
 
     /** The opened channel list, for the in-player channel-list overlay. */
-    private val _channels = MutableStateFlow<List<ChannelEntity>>(emptyList())
-    val channels: StateFlow<List<ChannelEntity>> = _channels.asStateFlow()
+    private val _channels = MutableStateFlow<List<LiveChannelRow>>(emptyList())
+    val channels: StateFlow<List<LiveChannelRow>> = _channels.asStateFlow()
 
     /** Heading for the left overlay — the name of the active playback browse context. */
     private val _title = MutableStateFlow<String?>(null)
@@ -79,7 +79,7 @@ class LiveZapList(
      *  redirect CH± into an unrelated channel. */
     private data class PendingDirectTune(
         val targetChannelId: Long,
-        val previousList: List<ChannelEntity>,
+        val previousList: List<LiveChannelRow>,
         val previousIndex: Int,
     )
     private var pending: PendingDirectTune? = null
@@ -100,7 +100,7 @@ class LiveZapList(
     fun dropCategories(categoryIds: Set<Long>) {
         sealedNow = categoryIds
         if (categoryIds.isEmpty()) return
-        val sealed = { channel: ChannelEntity -> channel.categoryId in categoryIds }
+        val sealed = { channel: LiveChannelRow -> channel.categories.any { it in categoryIds } }
         if (pending?.previousList?.any(sealed) == true) pending = null
         if (list.any(sealed)) replace(list)
     }
@@ -109,14 +109,14 @@ class LiveZapList(
 
     /** Rebuild from [channel]'s own provider category. A no-op while zapping inside the same category
      *  (the list is already right), so CH+/CH− stays a pure in-memory step. */
-    fun armFor(channel: ChannelEntity) {
-        if (armed && channel.categoryId == categoryId && list.any { it.id == channel.id }) return
+    fun armFor(channel: LiveChannelRow) {
+        if (armed && channel.primaryCategoryId == categoryId && list.any { it.id == channel.id }) return
         loadJob?.cancel()
         loadJob = scope.launch {
             publish(
                 loaded = loadForChannel(channel),
-                categoryId = channel.categoryId,
-                title = channel.categoryId?.let { categoryName(it) }?.takeIf { it.isNotBlank() },
+                categoryId = channel.primaryCategoryId,
+                title = channel.primaryCategoryId?.let { categoryName(it) }?.takeIf { it.isNotBlank() },
                 key = null,
             )
         }
@@ -124,7 +124,7 @@ class LiveZapList(
 
     /** For a channel picked outside any list (the last channel, History, a Multiview tile, an archive):
      *  the list the user was stepping through stays when it holds [channel], else its own category's. */
-    fun keepOrArmFor(channel: ChannelEntity) {
+    fun keepOrArmFor(channel: LiveChannelRow) {
         if (list.size > 1 && contains(channel.id)) loadJob?.cancel() else armFor(channel)
     }
 
@@ -145,7 +145,7 @@ class LiveZapList(
      *  in-player category browser — same contract as [armForCategory]. Members come from many provider
      *  folders, so there is no single [categoryId]; built-in rails pass no [title] (their names are UI
      *  strings, chosen from [key]). */
-    fun armForKey(key: LiveKey, title: String?, load: suspend () -> List<ChannelEntity>, onLoaded: () -> Unit) {
+    fun armForKey(key: LiveKey, title: String?, load: suspend () -> List<LiveChannelRow>, onLoaded: () -> Unit) {
         loadJob?.cancel()
         loadJob = scope.launch {
             val loaded = load()
@@ -158,7 +158,7 @@ class LiveZapList(
     /** Adopt a list the caller already has — the browse rail a channel was opened from, which must not
      *  be replaced by the channel's provider-category metadata. */
     fun armFromBrowse(
-        channels: List<ChannelEntity>,
+        channels: List<LiveChannelRow>,
         title: String?,
         key: LiveKey?,
         categoryId: Long?,
@@ -178,7 +178,7 @@ class LiveZapList(
      * empty, and killing a healthy rebuild for a category the user cannot even enter would leave CH±
      * with neither a list nor an anchor.
      */
-    private fun publish(loaded: List<ChannelEntity>, categoryId: Long?, title: String?, key: LiveKey?) {
+    private fun publish(loaded: List<LiveChannelRow>, categoryId: Long?, title: String?, key: LiveKey?) {
         cancelPendingRebuild()
         this.categoryId = categoryId
         armed = true
@@ -188,8 +188,8 @@ class LiveZapList(
     }
 
     /** Publish a list without touching the context around it — the guarded rebuild's landing point. */
-    private fun replace(loaded: List<ChannelEntity>) {
-        val open = if (sealedNow.isEmpty()) loaded else loaded.filterNot { it.categoryId in sealedNow }
+    private fun replace(loaded: List<LiveChannelRow>) {
+        val open = if (sealedNow.isEmpty()) loaded else loaded.filterNot { row -> row.categories.any { it in sealedNow } }
         list = open
         _channels.value = open
         _canZap.value = open.size > 1
@@ -208,7 +208,7 @@ class LiveZapList(
      *     bounded rebuild has published) — step through the anchor saved at tune time instead, so CH±
      *     is responsive rather than dead. The anchor moves with the user, so a held key still chains.
      */
-    fun next(delta: Int): ChannelEntity? {
+    fun next(delta: Int): LiveChannelRow? {
         val currentId = playingChannelId()
         val i = if (currentId != null) list.indexOfFirst { it.id == currentId } else -1
         if (i >= 0) {
@@ -244,7 +244,7 @@ class LiveZapList(
      * The order matters and is the reason [play] is a parameter rather than the caller's next line:
      * the anchor has to be computed from the state *before* playback moves it.
      */
-    suspend fun directTune(currentChannelId: Long, tuned: ChannelEntity, play: suspend (ChannelEntity) -> Unit) {
+    suspend fun directTune(currentChannelId: Long, tuned: LiveChannelRow, play: suspend (LiveChannelRow) -> Unit) {
         val alreadyInList = contains(tuned.id)
 
         val inherited = pending?.takeIf { it.targetChannelId == currentChannelId }

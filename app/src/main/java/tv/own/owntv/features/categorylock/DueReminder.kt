@@ -4,12 +4,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import org.koin.compose.koinInject
-import tv.own.owntv.core.categorylock.firstUnsealed
 import tv.own.owntv.core.categorylock.sealedCategoryIds
 import tv.own.owntv.core.customize.CustomizationStore
-import tv.own.owntv.core.database.dao.ChannelDao
+import tv.own.owntv.core.database.dao.LogicalChannelDao
 import tv.own.owntv.core.database.entity.ReminderEntity
 import tv.own.owntv.core.model.MediaType
 import tv.own.owntv.core.reminder.ReminderManager
@@ -23,11 +23,14 @@ import tv.own.owntv.core.reminder.ReminderManager
 internal fun rememberDueReminder(profileId: Long?): ReminderEntity? {
     val reminders = koinInject<ReminderManager>()
     val customize = koinInject<CustomizationStore>()
-    val channels = koinInject<ChannelDao>()
+    val channels = koinInject<LogicalChannelDao>()
     val due = remember(profileId, reminders, customize, channels) {
         if (profileId == null) flowOf(null)
-        else reminders.due.firstUnsealed(profileId, customize.sealedCategoryIds(profileId, MediaType.LIVE)) {
-            channels.getById(it)?.categoryId
+        else combine(reminders.due, customize.sealedCategoryIds(profileId, MediaType.LIVE)) { all, sealed ->
+            all.firstOrNull { reminder ->
+                reminder.profileId == profileId &&
+                    (sealed.isEmpty() || channels.categoryIds(reminder.channelId).none { it in sealed })
+            }
         }
     }
     val reminder by due.collectAsStateWithLifecycle(null)

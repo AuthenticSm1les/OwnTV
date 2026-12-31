@@ -21,6 +21,13 @@ import tv.own.owntv.core.content.SearchReader
 import tv.own.owntv.core.home.HomeFeedReader
 import tv.own.owntv.core.live.GuideReader
 import tv.own.owntv.core.live.LiveEpgReader
+import tv.own.owntv.core.database.dao.ChannelAssignmentDao
+import tv.own.owntv.core.database.dao.EpgDao
+import tv.own.owntv.core.database.dao.LogicalChannelDao
+import tv.own.owntv.core.database.dao.SourceDao
+import tv.own.owntv.core.epg.EpgSourceStore
+import tv.own.owntv.core.parser.XtreamClient
+import tv.own.owntv.core.stalker.StreamUrlResolver
 import tv.own.owntv.features.home.HomeViewModel
 import tv.own.owntv.features.live.LiveViewModel
 import tv.own.owntv.features.movies.MovieViewModel
@@ -62,10 +69,57 @@ val appModule = module {
     // has run out falls back to the provider's short-EPG, which is this reader's to fetch. One
     // instance, so the grid, the Live rows and the preview pane share its cache instead of each
     // asking the provider the same question.
-    singleOf(::LiveEpgReader)
-    singleOf(::GuideReader)
-    singleOf(::SearchReader)
-    singleOf(::HomeFeedReader)
+    single {
+        LiveEpgReader(
+            epgDao = get<EpgDao>(),
+            epgSourceStore = get<EpgSourceStore>(),
+            sourceDao = get<SourceDao>(),
+            xtreamClient = get<XtreamClient>(),
+            streamUrlResolver = get<StreamUrlResolver>(),
+            logicalChannels = get<LogicalChannelDao>(),
+            channelAssignments = get<ChannelAssignmentDao>(),
+        )
+    }
+    single {
+        GuideReader(
+            epgDao = get<EpgDao>(),
+            epgSourceStore = get<EpgSourceStore>(),
+            sourceDao = get<SourceDao>(),
+            liveEpgReader = get<LiveEpgReader>(),
+            logicalChannels = get<LogicalChannelDao>(),
+            channelAssignments = get<ChannelAssignmentDao>(),
+        )
+    }
+    // Logical full-split read model wired into Core's readers (App owns these Koin bindings).
+    single {
+        SearchReader(
+            channelDao = get(),
+            categoryDao = get(),
+            movieDao = get(),
+            seriesDao = get(),
+            profileDao = get(),
+            customize = get(),
+            epgDao = get(),
+            settings = get(),
+            logicalRepo = get(),
+        )
+    }
+    single {
+        HomeFeedReader(
+            planner = get(),
+            movieDao = get(),
+            seriesDao = get(),
+            channelDao = get(),
+            categoryDao = get(),
+            customize = get(),
+            sourceDao = get(),
+            settings = get(),
+            profileDao = get(),
+            trendingDao = get(),
+            guide = get(),
+            logicalRepo = get(),
+        )
+    }
     // Sports Hub: which match the playing channel came from. Lazy; nothing runs until it is asked.
     singleOf(::SportsPlayback)
     // Picture-in-picture when leaving the app: one instance shared by the activity and the shell.
@@ -80,11 +134,15 @@ val appModule = module {
     // Takes a Context first; Koin resolves it from androidContext().
     //
     // Spelled out rather than `viewModelOf(::LiveViewModel)`: that reflective helper is generated for
-    // up to 22 constructor parameters and this class now has 25. The failure is a "none of the
+    // up to 22 constructor parameters and this class now has 29. The failure is a "none of the
     // following candidates is applicable" at the call above, which says nothing about arity — hence
     // this note. Every argument is resolved by type, so the order here does not matter.
     viewModel {
         LiveViewModel(
+            get(),
+            get(),
+            get(),
+            get(),
             get(),
             get(),
             get(),
@@ -156,7 +214,6 @@ val appModule = module {
             sourceRepository = get(),
             settings = get(),
             importFinalizer = get(),
-            channelDao = get(),
             categoryDao = get(),
             customizationStore = get(),
             navVisibility = get(),
@@ -185,6 +242,7 @@ val appModule = module {
             importer = get(),
             sourceEditor = get(),
             theIntroDb = get(),
+            logicalChannels = get(),
         )
     }
     viewModelOf(::LocalSyncViewModel)
@@ -197,29 +255,32 @@ val appModule = module {
     viewModelOf(::FolderSubtitleViewModel)
     viewModelOf(::DownloadsViewModel)
     viewModelOf(::RecordingsViewModel)
-    // 20 constructor parameters — spelled out like LiveViewModel, near the edge of what viewModelOf generates.
+    // 22 constructor parameters — spelled out with named arguments like SettingsViewModel so a
+    // reordered or added dependency is a compile error, never a silently swapped same-typed binding.
     viewModel {
         EpgViewModel(
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
+            settings = get(),
+            epgDao = get(),
+            profileDao = get(),
+            guideMatches = get(),
+            epgSourceStore = get(),
+            connectivity = get(),
+            customize = get(),
+            sourceDao = get(),
+            xtream = get(),
+            favoriteDao = get(),
+            userDataWriter = get(),
+            categoryDao = get(),
+            customCategoryDao = get(),
+            recordings = get(),
+            liveEpgReader = get(),
+            epgActivity = get(),
+            historyDao = get(),
+            reminderManager = get(),
+            archiveGuide = get(),
+            logicalChannels = get(),
+            logicalChannelDao = get(),
+            channelAssignmentDao = get(),
         )
     }
     viewModelOf(::CustomizeViewModel)

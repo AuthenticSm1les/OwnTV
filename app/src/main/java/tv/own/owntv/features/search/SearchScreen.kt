@@ -63,18 +63,20 @@ import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import tv.own.owntv.R
 import tv.own.owntv.core.content.SearchIntent
+import tv.own.owntv.core.content.SearchReader
 import tv.own.owntv.core.content.SearchKind
-import tv.own.owntv.core.content.ProgrammeSearchResult
-import tv.own.owntv.core.content.SearchResults
-import tv.own.owntv.core.database.dao.ChannelSearchResult
-import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.model.LiveChannelRow
 import tv.own.owntv.core.database.entity.MovieEntity
 import tv.own.owntv.core.database.entity.SeriesEntity
-import tv.own.owntv.core.epg.displayLogoUrl
 import tv.own.owntv.core.metadata.HeadlineTitle
 import tv.own.owntv.features.live.LivePlate
 import tv.own.owntv.features.live.LiveStagePane
 import tv.own.owntv.features.live.LiveViewModel
+import tv.own.owntv.features.live.displayLogoUrl
+import tv.own.owntv.features.live.id
+import tv.own.owntv.features.live.name
+import tv.own.owntv.features.live.number
+import tv.own.owntv.features.live.sourceId
 import tv.own.owntv.core.live.ProviderTags
 import tv.own.owntv.features.movies.movieTitleInfo
 import tv.own.owntv.features.series.seriesTitleInfo
@@ -130,10 +132,10 @@ private fun SearchKind.label(): String = stringResource(
 private sealed interface Entry {
     val key: String
     data class Heading(val text: String, override val key: String) : Entry
-    data class Channel(val row: ChannelSearchResult) : Entry { override val key = "c${row.channel.id}" }
+    data class Channel(val row: LiveChannelRow) : Entry { override val key = "c${row.id}" }
     data class Movie(val movie: MovieEntity) : Entry { override val key = "m${movie.id}" }
     data class Series(val series: SeriesEntity) : Entry { override val key = "s${series.id}" }
-    data class Programme(val found: ProgrammeSearchResult) : Entry {
+    data class Programme(val found: SearchReader.LogicalProgrammeSearchResult) : Entry {
         override val key = "p${found.programme.id}-${found.channel.id}"
     }
     data class AllChannels(val count: Int) : Entry { override val key = "all-channels" }
@@ -151,7 +153,7 @@ private const val ALL_TAB_CHANNELS = 4
 @Composable
 fun SearchScreen(
     /** OK on a result goes to it: the channel in Live TV, the movie in Movies, the series on its page. */
-    onGoToChannel: (ChannelEntity) -> Unit,
+    onGoToChannel: (LiveChannelRow) -> Unit,
     onGoToMovie: (MovieEntity) -> Unit,
     onOpenSeries: (SeriesEntity) -> Unit,
     onChildFocused: () -> Unit,
@@ -225,7 +227,7 @@ fun SearchScreen(
         vm.focusVod(if (!showingResults) null else when (active) { is Entry.Movie -> active.movie; is Entry.Series -> active.series; else -> null })
     }
     // The "now on" part of a channel row's line (the cache the Live TV list fills).
-    val channelRows = shown.channels.map { it.channel }
+    val channelRows = shown.channels
     val formatTime = rememberSystemTimeFormatter()
     LaunchedEffect(channelRows.map { it.id }) { liveVm.ensureNowPlaying(channelRows) }
 
@@ -273,7 +275,7 @@ fun SearchScreen(
         vm.lastFocusKey = e.key
         vm.rememberCurrentQuery()
         when (e) {
-            is Entry.Channel -> onGoToChannel(e.row.channel)
+            is Entry.Channel -> onGoToChannel(e.row)
             is Entry.Programme -> onGoToChannel(e.found.channel)
             is Entry.Movie -> onGoToMovie(e.movie)
             is Entry.Series -> onOpenSeries(e.series)
@@ -393,15 +395,15 @@ fun SearchScreen(
                             modifier = rowModifier.padding(top = 10.mpx),
                         )
                         is Entry.Channel -> {
-                            val ch = e.row.channel
+                            val ch = e.row
                             val name = ProviderTags.parse(ch.name)
                             val line = listOfNotNull(
-                                e.row.categoryName?.takeIf { it.isNotBlank() }?.let { ProviderTags.parse(it).name },
+                                ch.categories.firstOrNull()?.let { id -> categoryNames[id]?.let { ProviderTags.parse(it).name } },
                                 ch.number?.takeIf { showChannelNumbers }?.toString(),
                                 nowPlaying[ch.id],
                             ).joinToString(sep)
                             SearchRow(
-                                title = name.name, line = AnnotatedString(line), tags = name.tags, mark = marks[ch.sourceId],
+                                title = name.name, line = AnnotatedString(line), tags = name.tags, mark = ch.sourceId?.let { marks[it] },
                                 onClick = { goTo(e) },
                                 leading = { LivePlate(ch.displayLogoUrl, 76.mpx, 54.mpx) },
                                 modifier = rowModifier,
@@ -416,7 +418,7 @@ fun SearchScreen(
                                     ProviderTags.parse(ch.name).name + sep +
                                         stringResource(R.string.content_live_time_range_plain, formatTime(p.startMs), formatTime(p.stopMs)),
                                 ),
-                                tags = emptyList(), mark = marks[ch.sourceId],
+                                tags = emptyList(), mark = ch.sourceId?.let { marks[it] },
                                 onClick = { goTo(e) },
                                 leading = { LivePlate(ch.displayLogoUrl, 76.mpx, 54.mpx) },
                                 modifier = rowModifier,
@@ -499,15 +501,30 @@ fun SearchScreen(
 private fun Entry.isResult() = this is Entry.Channel || this is Entry.Programme || this is Entry.Movie || this is Entry.Series
 
 /** The channel a row is about — its own, or the one showing the programme. */
-private fun Entry.channel(): ChannelEntity? = when (this) {
-    is Entry.Channel -> row.channel
+private fun Entry.channel(): LiveChannelRow? = when (this) {
+    is Entry.Channel -> row
     is Entry.Programme -> found.channel
     else -> null
 }
 
+private fun SearchReader.LogicalSearchResults.only(kinds: Set<SearchKind>): SearchReader.LogicalSearchResults =
+    if (kinds.isEmpty()) this else SearchReader.LogicalSearchResults(
+        channels = if (SearchKind.LIVE in kinds) channels else emptyList(),
+        programmes = if (SearchKind.TV_SHOWS in kinds) programmes else emptyList(),
+        movies = if (SearchKind.MOVIES in kinds) movies else emptyList(),
+        series = if (SearchKind.SERIES in kinds) series else emptyList(),
+    )
+
+private fun SearchReader.LogicalSearchResults.count(kind: SearchKind): Int = when (kind) {
+    SearchKind.LIVE -> channels.size
+    SearchKind.TV_SHOWS -> programmes.size
+    SearchKind.MOVIES -> movies.size
+    SearchKind.SERIES -> series.size
+}
+
 /** The rows in display order; [grouped] puts each kind under its heading, else one flat list. */
 @Composable
-private fun searchEntries(results: SearchResults, grouped: Boolean, capChannels: Boolean): List<Entry> {
+private fun searchEntries(results: SearchReader.LogicalSearchResults, grouped: Boolean, capChannels: Boolean): List<Entry> {
     val live = stringResource(R.string.common_nav_live_tv)
     val movies = stringResource(R.string.common_nav_movies)
     val series = stringResource(R.string.common_nav_series)

@@ -34,7 +34,6 @@ import tv.own.owntv.core.database.dao.resolveExistingProfileId
 import tv.own.owntv.core.content.SearchIntent
 import tv.own.owntv.core.content.SearchKind
 import tv.own.owntv.core.content.SearchReader
-import tv.own.owntv.core.content.SearchResults
 import tv.own.owntv.core.repository.ActiveProfileSources
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SettingsRepository
@@ -65,18 +64,18 @@ class SearchViewModel(
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
-    val results: StateFlow<SearchResults> = _query
+    val results: StateFlow<SearchReader.LogicalSearchResults> = _query
         .map { it.trim() }
         .debounce(300)
         .distinctUntilChanged()
         .flatMapLatest { q ->
             if (q.length < 2) {
-                flowOf(SearchResults())
+                flowOf(SearchReader.LogicalSearchResults())
             } else {
                 flowOf(search(q))
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchResults())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchReader.LogicalSearchResults())
 
     fun setQuery(q: String) {
         if (q.trim() != _query.value.trim()) lastFocusKey = null
@@ -105,16 +104,16 @@ class SearchViewModel(
     }
 
     /** Curated results for the active empty-state intent (bounded; reuses favourites/history queries). */
-    val curatedResults: StateFlow<SearchResults> = combine(_intent, ctx) { i, c -> i to c }
+    val curatedResults: StateFlow<SearchReader.LogicalSearchResults> = combine(_intent, ctx) { i, c -> i to c }
         .flatMapLatest { (i, c) ->
-            if (i == null) flowOf(SearchResults())
-            else flowOf(searchReader.curated(c.profileId, c, i))
+            if (i == null) flowOf(SearchReader.LogicalSearchResults())
+            else flowOf(SearchReader.LogicalSearchResults(channels = searchReader.curatedLogical(c.profileId, c, i)).deduped())
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchResults())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchReader.LogicalSearchResults())
 
-    private suspend fun search(q: String): SearchResults {
-        val pid = currentProfileId() ?: return SearchResults()
-        return searchReader.search(pid, ctx.value, q)
+    private suspend fun search(q: String): SearchReader.LogicalSearchResults {
+        val pid = currentProfileId() ?: return SearchReader.LogicalSearchResults()
+        return searchReader.searchLogical(pid, ctx.value, q).deduped()
     }
 
     // --- Stage page ---

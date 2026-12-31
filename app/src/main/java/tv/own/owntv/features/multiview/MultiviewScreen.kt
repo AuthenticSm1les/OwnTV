@@ -46,7 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import androidx.tv.material3.Text
 import tv.own.owntv.R
-import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.model.LiveChannelRef
+import tv.own.owntv.core.model.TunePlan
 import tv.own.owntv.core.live.displayText
 import tv.own.owntv.player.ExoPreviewSurface
 import tv.own.owntv.player.PlaybackFailure
@@ -80,7 +81,7 @@ import tv.own.owntv.ui.components.OwnTVIcon
 fun MultiviewScreen(
     state: MultiviewGrid,
     onPickChannel: (tile: Int) -> Unit,
-    onFullscreen: (ChannelEntity) -> Unit,
+    onFullscreen: (LiveChannelRef, TunePlan?) -> Unit,
     /** Back. Takes no channel: leaving the grid now stops playback rather than promoting a tile. */
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
@@ -120,7 +121,7 @@ fun MultiviewScreen(
 
     menuFor?.let { tile ->
         MultiviewTileMenu(
-            filled = state.tiles[tile].channel != null,
+            filled = state.tiles[tile].channelRef != null,
             soundOnly = tile in state.soundOnly,
             onAddTile = if (state.canAddTile) {
                 { menuFor = null; state.addTile(); state.focus(state.tiles.lastIndex) }
@@ -128,7 +129,7 @@ fun MultiviewScreen(
                 null
             },
             onChangeChannel = { menuFor = null; onPickChannel(tile) },
-            onFullscreen = { menuFor = null; state.tiles[tile].channel?.let(onFullscreen) },
+            onFullscreen = { menuFor = null; state.tiles[tile].channelRef?.let { ref -> onFullscreen(ref, state.tiles[tile].tunePlan) } },
             onSound = { menuFor = null; state.giveSoundTo(tile) },
             onSoundOnly = { menuFor = null; state.setSoundOnly(tile, tile !in state.soundOnly) },
             onRemove = { menuFor = null; state.clear(tile) },
@@ -179,7 +180,7 @@ private fun Tile(
                         when {
                             // Held: the menu, on a filled tile or an empty one, exactly as MENU did.
                             held >= LongPressMs -> onMenu()
-                            tile.channel == null -> onPickChannel()
+                            tile.channelRef == null -> onPickChannel()
                             else -> state.giveSoundTo(index)
                         }
                         true
@@ -188,7 +189,7 @@ private fun Tile(
                 }
             },
     ) {
-        val channel = tile.channel
+        val channel = tile.channelRef
         val refusal = tile.refusal
         when {
             channel != null -> {
