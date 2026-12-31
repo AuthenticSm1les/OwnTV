@@ -80,6 +80,10 @@ import org.koin.compose.koinInject
 import tv.own.owntv.R
 import tv.own.owntv.core.database.dao.TrendingDao
 import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.model.LiveChannelRow
+import tv.own.owntv.features.live.id
+import tv.own.owntv.features.live.logoUrl
+import tv.own.owntv.features.live.name
 import tv.own.owntv.core.database.entity.MovieEntity
 import tv.own.owntv.core.database.entity.SeriesEntity
 import tv.own.owntv.core.database.entity.MetadataCacheEntity
@@ -155,7 +159,7 @@ fun HomeScreen(
     seriesVm: SeriesViewModel,
     onPlayMovie: (movieId: Long, positionMs: Long) -> Unit,
     onPlayEpisode: (seriesId: Long, episodeId: Long, positionMs: Long) -> Unit,
-    onPlayChannel: (channelId: Long, zapChannels: List<ChannelEntity>) -> Unit,
+    onPlayChannel: (channelId: Long, zapChannels: List<LiveChannelRow>) -> Unit,
     onActivateTrending: (TrendingHomeItem, onUnavailable: () -> Unit) -> Unit,
     onOpenMovie: (MovieEntity) -> Unit,
     onOpenSeries: (SeriesEntity) -> Unit,

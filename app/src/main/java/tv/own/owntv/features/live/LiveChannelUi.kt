@@ -117,6 +117,7 @@ fun LiveChannelRow.toSourceAdapter(source: LiveSource? = primarySource): Channel
         ?: ChannelSourceEntity(sourceId = 0L, channelId = channel.channelId, name = channel.name, streamUrl = "")
     return base.copy(
         channelId = channel.channelId,
+        identityKey = channel.identityKey,
         sourceId = base.sourceId,
         name = channel.name,
         providerName = base.providerName ?: channel.originalName,

@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import tv.own.owntv.core.database.dao.SourceDao
 import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.reminder.ReminderManager
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SettingsRepository
@@ -210,6 +211,7 @@ class SportsViewModel(
     private val alerts: SportsAlertsSetup,
     private val reminders: ReminderManager,
     private val playback: SportsPlayback,
+    private val logicalChannels: LogicalChannelRepository,
     private val calendar: SportsCalendar,
     private val teams: SportsTeams,
     sourceDao: SourceDao,
@@ -382,13 +384,15 @@ class SportsViewModel(
             if (!has) return@transformLatest emit(ChannelSearch.NotSearched())
             if (w == null) return@transformLatest emit(ChannelSearch.Checking)
             if (w != WatchWindow.Open) return@transformLatest emit(ChannelSearch.Closed(w))
+            val pid = settings.activeProfileIdNow()
             val found = watchReader.found(m) { SportsMemory.rememberedFor(c, it) }
             when {
-                found != null -> emit(ChannelSearch.Found(found))
+                found != null -> emit(ChannelSearch.Found(logicalChannels.enrichSportsOptions(pid, found)))
                 !asked -> emit(ChannelSearch.NotSearched(remembered(m, c)))
                 else -> {
                     emit(ChannelSearch.Searching)
-                    emit(ChannelSearch.Found(watchReader.watchFor(listOf(m)) { SportsMemory.rememberedFor(c, it) }[m.key].orEmpty()))
+                    val searched = watchReader.watchFor(listOf(m)) { SportsMemory.rememberedFor(c, it) }[m.key].orEmpty()
+                    emit(ChannelSearch.Found(logicalChannels.enrichSportsOptions(pid, searched)))
                 }
             }
         }.flowOn(Dispatchers.Default)
@@ -521,7 +525,10 @@ class SportsViewModel(
 
     /** Hold OK on a channel: "Always use for <competition>". */
     fun rememberChannel(match: Match, channel: ChannelEntity) = viewModelScope.launch {
-        settings.updateSportsConfig(settings.activeProfileIdNow()) { SportsMemory.remember(it, match, channel) }
+        val logical = logicalChannels.logicalEntity(logicalChannelId(channel) ?: channel.id)
+        settings.updateSportsConfig(settings.activeProfileIdNow()) { c ->
+            if (logical != null) SportsMemory.remember(c, match, logical) else SportsMemory.remember(c, match, channel)
+        }
     }
 
     /** The match page's Following: the competition it is fetched under, in or out of the followed set. */
@@ -546,7 +553,8 @@ class SportsViewModel(
     /** "Remind me" on a match not started yet; the best channel's programme reminder. */
     fun remind(match: Match, channels: List<WatchOption>) = viewModelScope.launch {
         val pid = settings.activeProfileIdNow()
-        alerts.remind(pid, match, channels, config.first().reminderLeadMinutes)
+        val logical = channels.mapIndexed { i, o -> if (i == 0) o.forLogicalReminder() else o }
+        alerts.remind(pid, match, logical, config.first().reminderLeadMinutes)
     }
 
     /**
@@ -556,7 +564,7 @@ class SportsViewModel(
     val lastPlayedChannelId: Long? get() = playback.lastPlayedChannelId
 
     fun playedFrom(match: Match, channels: List<WatchOption>, playing: ChannelEntity? = null) {
-        playback.lastPlayedChannelId = playing?.id
+        playback.lastPlayedChannelId = logicalChannelId(playing)
         playback.start(match, channels)
         recordPlay(match)
     }
@@ -576,13 +584,14 @@ class SportsViewModel(
     private suspend fun remembered(match: Match, c: SportsConfig): ChannelEntity? =
         watchReader.remembered(match, WatchFilter.from(c, Locale.getDefault().language, liveSources.value)) {
             SportsMemory.rememberedFor(c, it)
-        }
+        }?.let { logicalChannels.enrichSportsChannel(settings.activeProfileIdNow(), it) }
 
     /** [match]'s channels if Find channels already ran for it (the hub's Remind me needs one); never searches. */
     suspend fun channelsFound(match: Match): List<WatchOption> {
         val c = config.first()
         val options = watchReader.found(match) { SportsMemory.rememberedFor(c, it) } ?: return emptyList()
-        return WatchList.of(options, WatchFilter.from(c, Locale.getDefault().language, liveSources.value)).shown
+        val enriched = logicalChannels.enrichSportsOptions(settings.activeProfileIdNow(), options)
+        return WatchList.of(enriched, WatchFilter.from(c, Locale.getDefault().language, liveSources.value)).shown
     }
 
     companion object {

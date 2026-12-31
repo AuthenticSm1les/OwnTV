@@ -10,13 +10,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import tv.own.owntv.core.customize.CustomizationStore
 import tv.own.owntv.core.customize.ItemCategory
-import tv.own.owntv.core.database.dao.ChannelDao
+import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.database.entity.RecordingEntity
 import tv.own.owntv.core.database.entity.RecordingRuleEntity
 import tv.own.owntv.core.model.MediaType
@@ -49,7 +50,7 @@ class RecordingsViewModel(
     private val recordings: RecordingManager,
     val player: OwnTVPlayer,
     private val externalPlayerLauncher: ExternalPlayerLauncher,
-    private val channelDao: ChannelDao,
+    private val logicalChannels: LogicalChannelRepository,
     private val customize: CustomizationStore,
     private val playingFiles: PlayingFileCategory,
 ) : ViewModel() {
@@ -57,11 +58,10 @@ class RecordingsViewModel(
     val rows: StateFlow<List<RecordingEntity>> = settings.activeProfileId
         .flatMapLatest { pid ->
             if (pid < 0) flowOf(emptyList())
-            else recordings.observe(pid).withoutSealed(
+            else combine(
+                recordings.observe(pid),
                 customize.observeVisible(pid, MediaType.LIVE).map { it.sealedCategoryIds }.distinctUntilChanged(),
-                customize.anyLockSealed(pid),
-                ::channelCategory,
-            )
+            ) { rows, sealed -> rows.filterNot { logicalChannelSealed(pid, it.channelId, sealed) } }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -69,11 +69,10 @@ class RecordingsViewModel(
     val seriesRules: StateFlow<List<SeriesRecording>> = settings.activeProfileId
         .flatMapLatest { pid ->
             if (pid < 0) flowOf(emptyList())
-            else recordings.observeSeriesRecordings(pid).withoutSealed(
+            else combine(
+                recordings.observeSeriesRecordings(pid),
                 customize.observeVisible(pid, MediaType.LIVE).map { it.sealedCategoryIds }.distinctUntilChanged(),
-                customize.anyLockSealed(pid),
-                ::channelCategory,
-            )
+            ) { rows, sealed -> rows.filterNot { logicalChannelSealed(pid, it.rule.channelId, sealed) } }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -116,9 +115,10 @@ class RecordingsViewModel(
         val path = recording.filePath ?: return
         _lastPlayedId.value = recording.id
         viewModelScope.launch {
-            val category = channelCategory(recording.channelId)
-            if (customize.sealsItem(settings.activeProfileId.first(), category)) return@launch
-            val categoryId = (category as? ItemCategory.Found)?.id
+            val pid = settings.activeProfileId.first()
+            val row = logicalChannels.channelRow(pid, recording.channelId)
+            if (row?.categories?.any { customize.sealsItem(pid, ItemCategory.Found(it)) } == true) return@launch
+            val categoryId = row?.categories?.firstOrNull()
             if (!tv.own.owntv.core.download.RemoteFileRelay.isRemote(path) && settings.externalPlayerFor(MediaType.LIVE).first()) {
                 externalPlayerLauncher.launch(path, recording.title)
                 onExternal()
@@ -148,7 +148,11 @@ class RecordingsViewModel(
         viewModelScope.launch { recordings.schedule(recording) }
     }
 
-    /** The category of a recording's channel; unresolved once a re-sync gave the channel a new id. */
-    private suspend fun channelCategory(channelId: Long): ItemCategory =
-        channelDao.getById(channelId)?.let { ItemCategory.Found(it.categoryId) } ?: ItemCategory.Unresolved
+    /** Whether a recording's logical channel is behind any locked category (or gone/unresolved while a lock is closed). */
+    private suspend fun logicalChannelSealed(profileId: Long, channelId: Long, sealed: Set<Long>): Boolean {
+        if (sealed.isEmpty()) return false
+        val row = logicalChannels.channelRow(profileId, channelId)
+        return if (row == null || row.categories.isEmpty()) customize.anyLockSealed(profileId).first()
+        else row.categories.any { it in sealed }
+    }
 }

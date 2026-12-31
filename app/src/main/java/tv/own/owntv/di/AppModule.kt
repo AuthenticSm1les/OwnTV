@@ -64,8 +64,36 @@ val appModule = module {
     // asking the provider the same question.
     singleOf(::LiveEpgReader)
     singleOf(::GuideReader)
-    singleOf(::SearchReader)
-    singleOf(::HomeFeedReader)
+    // Logical full-split read model wired into Core's readers (App owns these Koin bindings).
+    single {
+        SearchReader(
+            channelDao = get(),
+            categoryDao = get(),
+            movieDao = get(),
+            seriesDao = get(),
+            profileDao = get(),
+            customize = get(),
+            epgDao = get(),
+            settings = get(),
+            logicalRepo = get(),
+        )
+    }
+    single {
+        HomeFeedReader(
+            planner = get(),
+            movieDao = get(),
+            seriesDao = get(),
+            channelDao = get(),
+            categoryDao = get(),
+            customize = get(),
+            sourceDao = get(),
+            settings = get(),
+            profileDao = get(),
+            trendingDao = get(),
+            guide = get(),
+            logicalRepo = get(),
+        )
+    }
     // Sports Hub: which match the playing channel came from. Lazy; nothing runs until it is asked.
     singleOf(::SportsPlayback)
     // Picture-in-picture when leaving the app: one instance shared by the activity and the shell.
@@ -204,6 +232,9 @@ val appModule = module {
     // 20 constructor parameters — spelled out like LiveViewModel, near the edge of what viewModelOf generates.
     viewModel {
         EpgViewModel(
+            get(),
+            get(),
+            get(),
             get(),
             get(),
             get(),

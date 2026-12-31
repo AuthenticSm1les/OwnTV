@@ -57,7 +57,7 @@ import tv.own.owntv.features.live.id
 import tv.own.owntv.features.live.name
 import tv.own.owntv.features.live.number
 import tv.own.owntv.features.live.sourceId
-import tv.own.owntv.features.live.toLegacyChannelEntity
+import tv.own.owntv.features.live.toDisplayChannel
 import tv.own.owntv.core.live.ProviderTags
 import tv.own.owntv.features.settings.SettingsViewModel
 import tv.own.owntv.ui.components.chNavPaging
@@ -383,7 +383,7 @@ private fun ChannelGuidePage(
     onClosed: (LiveChannelRow) -> Unit,
 ) {
     if (channel == null) return
-    val legacyChannel = channel.toLegacyChannelEntity()
+    val legacyChannel = channel.toDisplayChannel()
     ProgrammeDayPage(
         vm = guide.vm,
         channel = legacyChannel,

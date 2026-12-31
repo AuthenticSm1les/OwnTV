@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.dao.SourceDao
+import tv.own.owntv.core.live.LogicalChannelRepository
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.core.sports.AlertKind
@@ -43,6 +44,7 @@ class SportsPlayback(
     private val sourceDao: SourceDao,
     private val repository: SportsRepository,
     private val watchReader: WatchReader,
+    private val logicalChannels: LogicalChannelRepository,
 ) {
     private val _session = MutableStateFlow<SportsSession?>(null)
     val session: StateFlow<SportsSession?> = _session.asStateFlow()
@@ -98,8 +100,9 @@ class SportsPlayback(
      */
     suspend fun channelsFor(match: Match): List<WatchOption> {
         val config = settings.activeSportsConfig.first()
+        val active = activeProfileSources(settings, sourceDao).first()
         val options = watchReader.found(match) { SportsMemory.rememberedFor(config, it) } ?: return emptyList()
-        val liveSources = activeProfileSources(settings, sourceDao).first().liveSourceIds
-        return WatchList.of(options, WatchFilter.from(config, Locale.getDefault().language, liveSources)).shown
+        val enriched = logicalChannels.enrichSportsOptions(active.profileId, options)
+        return WatchList.of(enriched, WatchFilter.from(config, Locale.getDefault().language, active.liveSourceIds)).shown
     }
 }

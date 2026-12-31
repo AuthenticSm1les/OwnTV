@@ -47,6 +47,10 @@ import tv.own.owntv.core.theme.BackgroundStyle
 import tv.own.owntv.core.theme.PictureLook
 import tv.own.owntv.features.home.HomeViewModel
 import tv.own.owntv.features.live.LivePlate
+import tv.own.owntv.features.live.id
+import tv.own.owntv.features.live.logoUrl
+import tv.own.owntv.features.live.name
+import tv.own.owntv.features.live.number
 import tv.own.owntv.features.settings.SettingHelp
 import tv.own.owntv.features.settings.SettingValue
 import tv.own.owntv.features.settings.StageFullPage

@@ -141,11 +141,11 @@ fun SportsMatchScreen(
     // The focused channel plays in the box above after the focus settles, exactly as in Live TV.
     val showNumbers = LocalShowChannelNumbers.current
     val previewOn by liveVm.livePreviewEnabled.collectAsStateWithLifecycle()
-    LaunchedEffect(focused?.channel?.id, previewOn) {
+    LaunchedEffect(logicalChannelId(focused?.channel), previewOn) {
         val ch = focused?.channel ?: return@LaunchedEffect
         if (!previewOn) return@LaunchedEffect
         kotlinx.coroutines.delay(700)
-        liveVm.playPreview(ch)
+        liveVm.playPreviewForSports(ch)
     }
     val watchFocus = remember { FocusRequester() }
     val findFocus = remember { FocusRequester() }
@@ -182,7 +182,7 @@ fun SportsMatchScreen(
         onPlayChannel(o.channel, options.map { it.channel })
     }
     // Back from the player: focus the channel that was playing, not the first.
-    val focusTarget = shown.firstOrNull { it.channel.id == vm.lastPlayedChannelId } ?: shown.firstOrNull()
+    val focusTarget = shown.firstOrNull { logicalChannelId(it.channel) == vm.lastPlayedChannelId } ?: shown.firstOrNull()
 
     Box(modifier.fillMaxSize().onPreviewKeyEvent {
         if (it.type == KeyEventType.KeyDown) interacted = true
@@ -304,7 +304,7 @@ fun SportsMatchScreen(
                 FilterChips(state.filter, onOpenFilters)
                 // Ends above the key hints at the bottom of the screen, which would otherwise cover the last rows.
                 LazyColumn(Modifier.weight(1f).padding(top = 6.mpx, bottom = 84.mpx).focusRestorer().focusGroup()) {
-                    items(shown, key = { it.channel.id }) { o ->
+                    items(shown, key = { logicalChannelId(it.channel) ?: it.channel.id }) { o ->
                         ChannelRow(
                             o, m,
                             onClick = { play(o) },

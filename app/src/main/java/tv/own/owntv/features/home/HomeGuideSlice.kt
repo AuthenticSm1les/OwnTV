@@ -36,7 +36,12 @@ import tv.own.owntv.R
 import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
 import tv.own.owntv.core.epg.displayLogoUrl
-import tv.own.owntv.core.home.GuideSliceState
+import tv.own.owntv.core.home.HomeFeedReader
+import tv.own.owntv.core.model.LiveChannelRow
+import tv.own.owntv.features.live.displayLogoUrl
+import tv.own.owntv.features.live.id
+import tv.own.owntv.features.live.name
+import tv.own.owntv.features.live.number
 import tv.own.owntv.core.model.HomeLiveRowMode
 import tv.own.owntv.ui.components.ChannelLogoTile
 import tv.own.owntv.ui.stage.StageFocus
@@ -52,13 +57,15 @@ import tv.own.owntv.ui.theme.stageText
  * the logo on its plate, the name, and in "On now" mode the programme, the time left and its
  * progress. "Cards" mode is the same card with the name only.
  */
+val HomeFeedReader.LogicalGuideSliceState.hasContent: Boolean get() = channels.isNotEmpty()
+
 @Composable
 fun HomeLiveRow(
     title: String,
     mode: HomeLiveRowMode,
-    channels: List<ChannelEntity>,
-    guide: GuideSliceState,
-    onChannelClick: (Long, List<ChannelEntity>) -> Unit,
+    channels: List<LiveChannelRow>,
+    guide: HomeFeedReader.LogicalGuideSliceState,
+    onChannelClick: (Long, List<LiveChannelRow>) -> Unit,
     onFocus: () -> Unit,
     firstItemFocusRequester: FocusRequester?,
     start: Dp,
@@ -97,7 +104,42 @@ fun HomeLiveRow(
  */
 @Composable
 internal fun OnNowCard(
+    channel: LiveChannelRow,
+    programme: EpgProgrammeEntity?,
+    now: Long,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    width: Dp = 336.mpx,
+    oneLine: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+) = OnNowCardContent(
+    name = channel.name, logoUrl = channel.displayLogoUrl, number = channel.number,
+    programme = programme, now = now, onClick = onClick, modifier = modifier,
+    width = width, oneLine = oneLine, onLongClick = onLongClick,
+)
+
+/** Display-adapter overload for More › Favourites until its cards migrate to LiveChannelRow. */
+@Composable
+internal fun OnNowCard(
     channel: ChannelEntity,
+    programme: EpgProgrammeEntity?,
+    now: Long,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    width: Dp = 336.mpx,
+    oneLine: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+) = OnNowCardContent(
+    name = channel.name, logoUrl = channel.displayLogoUrl, number = channel.number,
+    programme = programme, now = now, onClick = onClick, modifier = modifier,
+    width = width, oneLine = oneLine, onLongClick = onLongClick,
+)
+
+@Composable
+private fun OnNowCardContent(
+    name: String,
+    logoUrl: String?,
+    number: Int?,
     programme: EpgProgrammeEntity?,
     now: Long,
     onClick: () -> Unit,
@@ -120,9 +162,9 @@ internal fun OnNowCard(
             Modifier.fillMaxSize().padding(horizontal = 18.mpx, vertical = 16.mpx),
             horizontalArrangement = Arrangement.spacedBy(16.mpx),
         ) {
-            ChannelPlate(channel, Modifier.size(84.mpx, 60.mpx))
+            ChannelPlateContent(logoUrl, number, name, Modifier.size(84.mpx, 60.mpx))
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                Text(channel.name, style = stageText(20, 700), color = StageColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(name, style = stageText(20, 700), color = StageColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (programme != null) {
                     val left = timeLeftText(((programme.stopMs - now).coerceAtLeast(0L) + 59_999L) / 60_000L)
                     Spacer(Modifier.height(3.mpx))
@@ -154,21 +196,32 @@ internal fun OnNowCard(
  * channel's number or initial when it has no logo.
  */
 @Composable
+fun ChannelPlate(channel: LiveChannelRow, modifier: Modifier = Modifier) {
+    ChannelPlateContent(channel.displayLogoUrl, channel.number, channel.name, modifier)
+}
+
+/** Display-adapter overload for More › History/History cards. */
+@Composable
 fun ChannelPlate(channel: ChannelEntity, modifier: Modifier = Modifier) {
+    ChannelPlateContent(channel.displayLogoUrl, channel.number, channel.name, modifier)
+}
+
+@Composable
+private fun ChannelPlateContent(logoUrl: String?, number: Int?, name: String, modifier: Modifier = Modifier) {
     ChannelLogoTile(
-        logoUrl = channel.displayLogoUrl,
+        logoUrl = logoUrl,
         modifier = modifier.clip(RoundedCornerShape(StageRadii.Plate)),
         fill = StageColors.ControlFill,
     ) {
         Text(
-            (if (LocalShowChannelNumbers.current) channel.number else null)?.toString() ?: channel.name.take(1).uppercase(),
+            (if (LocalShowChannelNumbers.current) number else null)?.toString() ?: name.take(1).uppercase(),
             style = stageText(18, 800), color = StageColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 private fun currentProgramme(programmes: List<EpgProgrammeEntity>, now: Long): EpgProgrammeEntity? =
-    programmes.firstOrNull { now in it.startMs until it.stopMs }
+    tv.own.owntv.features.epg.guideProgrammeAt(programmes, now)
 
 private fun programmeProgress(programme: EpgProgrammeEntity, now: Long): Float {
     val duration = (programme.stopMs - programme.startMs).coerceAtLeast(1L)

@@ -1355,14 +1355,16 @@ class LiveViewModel(
     val previewBlockedSingleSession: StateFlow<Boolean> = live.previewBlockedSingleSession
 
     /** In-pane preview playback (no history) — triggered by the UI after the focus settles. */
-    fun playPreview(channel: LiveChannelRow) {
+    fun playPreview(channel: LiveChannelRow, requestedSourceRowId: Long? = null) {
         // Recorded even when it cannot play (a hidden folder, a one-stream panel): a second OK on it
         // must still open full screen.
         _paneChannel.value = channel
         if (channel.primaryCategoryId?.let { it in unreachableCategoryIds } == true) return
         previewPlanJob?.cancel()
         previewPlanJob = viewModelScope.launch {
-            val plan = withContext(Dispatchers.IO) { planLive(channel, requestedSourceRowId = channel.selectedPreviewSource?.sourceRowId) }
+            val plan = withContext(Dispatchers.IO) {
+                planLive(channel, requestedSourceRowId = requestedSourceRowId ?: channel.selectedPreviewSource?.sourceRowId)
+            }
             val chosen = plan.chosen ?: return@launch
             if (_paneChannel.value?.id != channel.id) return@launch
             val sources = channel.sources.ifEmpty { withContext(Dispatchers.IO) { logicalChannels.sources(channel.id) } }
@@ -1374,9 +1376,39 @@ class LiveViewModel(
         }
     }
 
-    /** Temporary bridge for Search/Sports preview until those screens are migrated in Phase 2b. */
+    /** Source-bound preview for Sports options (source row id kept in `channel.id`). */
+    fun playPreviewForSports(channel: ChannelEntity) {
+        val sourceRowId = channel.id
+        viewModelScope.launch {
+            val row = resolveLegacyRow(channel) ?: return@launch
+            playPreview(row, requestedSourceRowId = sourceRowId)
+        }
+    }
+
+    /** Temporary bridge for not-yet-migrated source-row preview callers. */
     fun playPreview(channel: ChannelEntity) {
-        viewModelScope.launch { resolveLegacyRow(channel)?.let(::playPreview) }
+        viewModelScope.launch { resolveLegacyRow(channel)?.let { playPreview(it) } }
+    }
+
+    /** Play a Sports WatchOption's logical channel using its eligible source row (source row id kept in `channel.id`). */
+    suspend fun ensurePlayingForSportsAsync(channel: ChannelEntity, zapChannels: List<ChannelEntity> = emptyList()): Boolean {
+        val pid = currentProfileId() ?: return false
+        val sourceRow = withContext(Dispatchers.IO) { channelDao.getById(channel.id) }
+        val logicalId = channel.channelId ?: sourceRow?.channelId ?: return false
+        val row = withContext(Dispatchers.IO) { logicalChannels.channelRow(pid, logicalId) } ?: return false
+        if (row.categories.any { customize.sealsCategory(pid, it) }) return false
+        val rows = if (zapChannels.isEmpty()) emptyList() else rowsFromLegacy(zapChannels)
+        if (rows.isEmpty()) zapList.armFor(row) else zapList.armFromBrowse(rows, title = null, key = null, categoryId = null)
+        ensurePlaying(row, requestedSourceRowId = channel.id)
+        return true
+    }
+
+    fun tunePickedSports(channel: ChannelEntity) {
+        viewModelScope.launch {
+            val sourceRowId = channel.id
+            val row = resolveLegacyRow(channel) ?: return@launch
+            tunePicked(row, requestedSourceRowId = sourceRowId)
+        }
     }
 
     // --- Multiview: channels kept from the browse screen ------------------------------------------
@@ -2096,7 +2128,7 @@ class LiveViewModel(
     /** Open a channel from a caller-owned rail (for example Home favorites), preserving that rail as the
      *  playback browse/zap context instead of replacing it with provider-category metadata. A channel in
      *  a locked category, or one that is gone, does not open: false. */
-    suspend fun ensurePlayingByIdAsync(channelId: Long, zapChannels: List<ChannelEntity> = emptyList()): Boolean {
+    suspend fun ensurePlayingByIdAsync(channelId: Long, zapChannels: List<LiveChannelRow> = emptyList()): Boolean {
         val pid = currentProfileId() ?: return false
         var row = withContext(Dispatchers.IO) { logicalChannels.channelRow(pid, channelId) }
         if (row == null) {
@@ -2106,23 +2138,23 @@ class LiveViewModel(
         return playResolvedRow(pid, row, zapChannels)
     }
 
-    /** Legacy source-row id lookup for not-yet-migrated Home/Sports/Reminder callers (Phase 2b). */
+    /** Legacy source-row id lookup for not-yet-migrated Sports/Reminder callers (Phase 2b follow-up). */
     suspend fun ensurePlayingByLegacyIdAsync(channelId: Long, zapChannels: List<ChannelEntity> = emptyList()): Boolean {
         val pid = currentProfileId() ?: return false
         val owner = withContext(Dispatchers.IO) { channelDao.getById(channelId)?.channelId }
         val row = if (owner != null) withContext(Dispatchers.IO) { logicalChannels.channelRow(pid, owner) }
         else withContext(Dispatchers.IO) { logicalChannels.channelRow(pid, channelId) }
-        return playResolvedRow(pid, row, zapChannels)
+        return playResolvedRow(pid, row, if (zapChannels.isEmpty()) emptyList() else rowsFromLegacy(zapChannels))
     }
 
-    private suspend fun playResolvedRow(pid: Long, row: LiveChannelRow?, zapChannels: List<ChannelEntity>): Boolean {
+    private suspend fun playResolvedRow(pid: Long, row: LiveChannelRow?, zapChannels: List<LiveChannelRow>): Boolean {
         val channel = row ?: return false
         if (channel.categories.any { customize.sealsCategory(pid, it) }) return false
         if (zapChannels.isEmpty()) {
             // A single Home "continue watching" tile has no browse rail of its own.
             zapList.armFor(channel)
         } else {
-            zapList.armFromBrowse(rowsFromLegacy(zapChannels), title = null, key = null, categoryId = null)
+            zapList.armFromBrowse(zapChannels, title = null, key = null, categoryId = null)
         }
         ensurePlaying(channel)
         return true

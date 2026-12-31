@@ -953,7 +953,7 @@ fun LiveScreen(
         val epgVm: tv.own.owntv.features.epg.EpgViewModel = koinViewModel()
         tv.own.owntv.features.epg.ProgrammeDayPage(
             vm = epgVm,
-            channel = ch.toLegacyChannelEntity(),
+            channel = ch.toDisplayChannel(),
             showNumber = showChannelNumbers,
             focusStartMs = null,
             startDay = programmeDay,

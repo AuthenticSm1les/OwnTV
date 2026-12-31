@@ -80,6 +80,7 @@ import tv.own.owntv.features.live.number
 import tv.own.owntv.features.live.primaryCategoryId
 import tv.own.owntv.features.live.primarySource
 import tv.own.owntv.features.live.sourceId
+import tv.own.owntv.features.live.toDisplayChannel
 import tv.own.owntv.features.live.toLegacyChannelEntity
 import tv.own.owntv.features.movies.MoviesScreen
 import tv.own.owntv.features.movies.MovieViewModel
@@ -552,7 +553,7 @@ fun OwnTVShell(
                         } else {
                             liveVm.show(liveVm.startupKeyOf(ch))
                         }
-                        epgVm.noteChannelTuned(ch.toLegacyChannelEntity())
+                        epgVm.noteChannelTuned(ch.toDisplayChannel())
                         liveVm.onChannelFocused(ch)
                         restoreFocus = true
                         // The list just placed may be a remembered one that does not hold this channel;
@@ -887,7 +888,7 @@ fun OwnTVShell(
             scope.launch {
                 when (target.kind) {
                     tv.own.owntv.features.home.ContinueKind.LIVE ->
-                        if (liveVm.ensurePlayingByLegacyIdAsync(target.channelId)) openFullscreen(MainSection.LIVE_TV)
+                        if (liveVm.ensurePlayingByIdAsync(target.channelId)) openFullscreen(MainSection.LIVE_TV)
                     tv.own.owntv.features.home.ContinueKind.MOVIE ->
                         movieVm.playByIdAsync(target.movieId, target.positionMs) { openFullscreen(MainSection.MOVIES) }
                     tv.own.owntv.features.home.ContinueKind.EPISODE ->
@@ -1427,7 +1428,7 @@ fun OwnTVShell(
                             // (mounting it spins up mpv even though playback went to the external app).
                             onPlayMovie = { id, pos -> scope.launch { movieVm.playByIdAsync(id, pos) { openFullscreen(MainSection.MOVIES) } } },
                             onPlayEpisode = { seriesId, epId, pos -> scope.launch { seriesVm.playFromHomeAsync(seriesId, epId, pos) { openFullscreen(MainSection.SERIES) } } },
-                            onPlayChannel = { id, zap -> scope.launch { if (liveVm.ensurePlayingByLegacyIdAsync(id, zap)) openFullscreen(MainSection.LIVE_TV) } },
+                            onPlayChannel = { id, zap -> scope.launch { if (liveVm.ensurePlayingByIdAsync(id, zap)) openFullscreen(MainSection.LIVE_TV) } },
                             onActivateTrending = { selected, onUnavailable ->
                                 scope.launch {
                                     when (val current = homeVm.revalidateTrendingItem(selected)) {
@@ -1538,7 +1539,7 @@ fun OwnTVShell(
 
                         selectedSection == MainSection.LIVE_TV -> LiveScreen(
                             onFullscreen = { openFullscreen() },
-                            onPlayCatchup = { row, prog -> playCatchup(row.toLegacyChannelEntity(), prog) },
+                            onPlayCatchup = { row, prog -> playCatchup(row.toDisplayChannel(), prog) },
                             onOpenGuide = { liveVm.setLiveView(tv.own.owntv.core.settings.SettingsRepository.LiveView.GUIDE) },
                             onChildFocused = { focusedLayer = ShellLayer.CONTENT },
                             previewEnabled = playerMode == PlayerMode.NONE,
@@ -1625,7 +1626,7 @@ fun OwnTVShell(
                         )
 
                         selectedSection == MainSection.SPORTS -> tv.own.owntv.features.sports.SportsScreen(
-                            onPlayChannel = { ch, zap -> scope.launch { if (liveVm.ensurePlayingByLegacyIdAsync(ch.id, zap)) openFullscreen(MainSection.LIVE_TV) } },
+                            onPlayChannel = { ch, zap -> scope.launch { if (liveVm.ensurePlayingForSportsAsync(ch, zap)) openFullscreen(MainSection.LIVE_TV) } },
                             onAddPlaylist = { onSelectSection(MainSection.SETTINGS) },
                             onChildFocused = { focusedLayer = ShellLayer.CONTENT },
                             onEntryHook = { sportsEntry = it },
@@ -1936,7 +1937,7 @@ fun OwnTVShell(
                             sportsPlayback.pendingMatch.value = m to previewChannel?.toLegacyChannelEntity()
                             exitPlayer()
                             onSelectSection(MainSection.SPORTS)
-                        } else if (liveVm.ensurePlayingByLegacyIdAsync(best.channel.id, options.map { it.channel })) {
+                        } else if (liveVm.ensurePlayingForSportsAsync(best.channel, options.map { it.channel })) {
                             sportsPlayback.start(m, options)
                         }
                     }
@@ -2363,7 +2364,7 @@ fun OwnTVShell(
         onWatch = { channelId ->
             scope.launch {
                 // Live TV set to play externally: the channel went to another app, no player to open.
-                if (liveVm.ensurePlayingByLegacyIdAsync(channelId) && !liveVm.externalPlayerOn.value) openFullscreen(MainSection.LIVE_TV)
+                if (liveVm.ensurePlayingByIdAsync(channelId) && !liveVm.externalPlayerOn.value) openFullscreen(MainSection.LIVE_TV)
             }
         },
         say = localSubToast::show,

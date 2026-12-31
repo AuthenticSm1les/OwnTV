@@ -115,14 +115,14 @@ fun OtherChannelsPanel(session: SportsSession, playingId: Long?, onSwitch: (Spor
                 LazyColumn(Modifier.weight(1f).padding(top = 15.mpx)) {
                     items(session.options.size) { i ->
                         val o = session.options[i]
-                        val playing = o.channel.id == playingId
+                        val playing = logicalChannelId(o.channel) == playingId
                         ChannelRow(
                             o, session.match,
                             onClick = { if (!playing) onSwitch(session, i) else onDismiss() },
                             onHold = null,
                             playing = playing,
                             modifier = Modifier
-                                .then(if (i == (session.options.indexOfFirst { it.channel.id != playingId }.takeIf { it >= 0 } ?: 0)) Modifier.focusRequester(first) else Modifier)
+                                .then(if (i == (session.options.indexOfFirst { logicalChannelId(it.channel) != playingId }.takeIf { it >= 0 } ?: 0)) Modifier.focusRequester(first) else Modifier)
                                 .then(if (playing) Modifier.alpha(0.6f) else Modifier),
                         )
                     }

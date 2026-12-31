@@ -78,6 +78,7 @@ import tv.own.owntv.features.live.okAction
 import tv.own.owntv.core.live.ProviderTags
 import tv.own.owntv.features.live.edgeScrollSpec
 import tv.own.owntv.features.live.liveCategoryEntries
+import tv.own.owntv.features.live.id
 import tv.own.owntv.features.live.liveEpgShiftLabel
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVSpinner
@@ -120,7 +121,7 @@ internal fun epgMatchSummaryText(summary: EpgMatchSummary): String = when (summa
 
 /** The programme on at [time] in a row, or null in a stretch with nothing on. */
 private fun programmeAt(progs: List<EpgProgrammeEntity>?, time: Long): EpgProgrammeEntity? =
-    progs?.firstOrNull { time in it.startMs until it.stopMs }
+    guideProgrammeAt(progs, time)
 
 /** Across a gap the cursor moves by half an hour, rather than leaping hours to the next programme. */
 private const val GAP_STEP_MS = 30L * 60 * 1000
@@ -269,10 +270,10 @@ fun EpgScreen(
     // watches it full screen. Off: OK watches straight away and the preview follows the highlight once
     // it settles.
     val previewOnOk by vm.guidePreviewOnOk.collectAsStateWithLifecycle()
-    val paneChannel by liveVm.paneChannel.collectAsStateWithLifecycle()
+    val paneRow by liveVm.paneRow.collectAsStateWithLifecycle()
     val effectivePreview = previewEnabled && livePreviewSetting && guidePreview
     val okPreviews: (ChannelEntity) -> Boolean = { ch ->
-        okAction(previewOnOk, effectivePreview, paneChannel?.id?.takeIf { previewArmed }, ch.id) == OkAction.PREVIEW
+        okAction(previewOnOk, effectivePreview, paneRow?.id?.takeIf { previewArmed }, ch.id) == OkAction.PREVIEW
     }
     // Switching the Guide's own preview off stops what is already playing, not only the next channel.
     LaunchedEffect(guidePreview) { if (!guidePreview && previewEnabled) liveVm.stopPreview() }
@@ -379,9 +380,10 @@ fun EpgScreen(
             return@LaunchedEffect
         }
         val playing = previewChannel.takeIf { vm.focusPlayingOnLoad && previewEnabled }
-        val playingIdx = playing?.let { ch -> state.channels.indexOfFirst { it.id == ch.id } } ?: -1
-        if (playing != null && playingIdx < 0 && categoryOpenedFor != playing.id) {
-            categoryOpenedFor = playing.id
+        val playingLogicalId = playing?.let { it.channelId ?: it.id }
+        val playingIdx = if (playingLogicalId != null) state.channels.indexOfFirst { it.id == playingLogicalId } else -1
+        if (playing != null && playingIdx < 0 && categoryOpenedFor != playingLogicalId) {
+            categoryOpenedFor = playingLogicalId
             val key = liveVm.railKeyOf(playing)
             if (key != (categoryKey ?: LiveKey.All)) {
                 if (liveMode) liveVm.show(key) else vm.placeCategoryFilter(key) // the playing channel's, not a pick
